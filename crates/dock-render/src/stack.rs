@@ -3,6 +3,8 @@ use std::path::Path;
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use dock_core::stack::{FanLayout, FanStackData, GridLayout, ListLayout};
+
+const ARROW_LIST_FOLDER_SVG: &[u8] = include_bytes!("../assets/arrow_list_folder.svg");
 use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 const CURVED_ARROW_SVG: &[u8] = include_bytes!("../assets/curved_arrow.svg");
@@ -108,6 +110,7 @@ pub struct FanStackPipeline {
     grid_bg: Option<GpuSprite>,
     more_circle: Option<GpuSprite>,
     more_label: Option<GpuSprite>,
+    back_button: Option<GpuSprite>,
     baked_key: Option<(String, u32, bool, u8, Option<[u8; 3]>, u8)>,
     visible: bool,
 }
@@ -202,6 +205,7 @@ impl FanStackPipeline {
             grid_bg: None,
             more_circle: None,
             more_label: None,
+            back_button: None,
             baked_key: None,
             visible: false,
         }
@@ -460,6 +464,7 @@ impl FanStackPipeline {
         scale: f32,
         hovered_slot: Option<usize>,
         hover_more: bool,
+        hover_back: bool,
         is_dark: bool,
         custom_tint: Option<[u8; 3]>,
         glass_opacity: f32,
@@ -471,7 +476,8 @@ impl FanStackPipeline {
             .map(|s| (s.icon_rect[2] * scale).round().max(32.0) as u32)
             .unwrap_or((54.0 * scale).round() as u32);
         let alpha_u8 = (glass_opacity.clamp(0.35, 0.92) * 255.0).round() as u8;
-        let key = (data.folder_path.clone(), icon_px, is_dark, 1u8, custom_tint, alpha_u8);
+        let mode_tag = 1u8 + u8::from(layout.back_button_rect.is_some()) * 10;
+        let key = (data.folder_path.clone(), icon_px, is_dark, mode_tag, custom_tint, alpha_u8);
 
         if self.baked_key.as_ref() != Some(&key) || self.baked_slots.len() != data.items.len() {
             self.baked_slots.clear();
@@ -506,19 +512,47 @@ impl FanStackPipeline {
                 custom_tint,
                 alpha_u8,
             );
+            let title_x_offset = if let Some([_, _, brw, _]) = layout.back_button_rect {
+                12.0 + brw + 10.0
+            } else {
+                16.0
+            };
             draw_text_centered(
                 font_system,
                 &mut self.swash_cache,
                 &mut bg_pm,
-                &truncate_single_line(&data.folder_name, 36),
-                (pad + 16.0) * scale,
+                &truncate_single_line(&data.folder_name, 30),
+                (pad + title_x_offset) * scale,
                 (pad + 4.0) * scale,
-                (bw - 32.0).max(20.0) * scale,
+                (bw - title_x_offset - 16.0).max(20.0) * scale,
                 (layout.header_rect[3]).max(16.0) * scale,
                 17.0 * scale,
                 title_color,
             );
             self.grid_bg = Some(self.upload_sprite(device, queue, bg_w, bg_h, bg_pm.data()));
+
+            // Botón "Atrás" con flecha SVG espejada en cabecera si estamos en subcarpeta
+            if let Some([_, _, brw, brh]) = layout.back_button_rect {
+                let bpw = (brw * scale).ceil().max(24.0) as u32;
+                let bph = (brh * scale).ceil().max(16.0) as u32;
+                let mut bpm = Pixmap::new(bpw, bph).unwrap();
+                draw_back_arrow(&mut bpm, scale, text_color, 5.0);
+                draw_text_centered(
+                    font_system,
+                    &mut self.swash_cache,
+                    &mut bpm,
+                    &layout.back_button_label,
+                    21.0 * scale,
+                    0.0,
+                    (bpw as f32 - 24.0 * scale).max(10.0),
+                    bph as f32,
+                    14.5 * scale,
+                    text_color,
+                );
+                self.back_button = Some(self.upload_sprite(device, queue, bpw, bph, bpm.data()));
+            } else {
+                self.back_button = None;
+            }
 
             // 2. Íconos y etiquetas de cada celda
             for (item, slot) in data.items.iter().zip(layout.slots.iter()) {
@@ -648,6 +682,17 @@ impl FanStackPipeline {
             };
             queue.write_buffer(&label.uniform_buffer, 0, bytemuck::bytes_of(&u));
         }
+        if let (Some(ref back), Some([bx, by, bw, bh])) = (&self.back_button, layout.back_button_rect) {
+            let u = QuadUniform {
+                center: [(bx + bw * 0.5) * scale, (by + bh * 0.5) * scale],
+                size: [bw * scale, bh * scale],
+                resolution: res,
+                angle_rad: 0.0,
+                opacity,
+                tint: if hover_back { hover_tint } else { no_tint },
+            };
+            queue.write_buffer(&back.uniform_buffer, 0, bytemuck::bytes_of(&u));
+        }
 
         self.visible = opacity > 0.001;
     }
@@ -665,6 +710,7 @@ impl FanStackPipeline {
         scale: f32,
         hovered_slot: Option<usize>,
         hover_more: bool,
+        hover_back: bool,
         is_dark: bool,
         custom_tint: Option<[u8; 3]>,
         glass_opacity: f32,
@@ -672,7 +718,8 @@ impl FanStackPipeline {
     ) {
         let icon_px = (22.0 * scale).round().max(18.0) as u32;
         let alpha_u8 = (glass_opacity.clamp(0.35, 0.92) * 255.0).round() as u8;
-        let key = (data.folder_path.clone(), icon_px, is_dark, 2u8, custom_tint, alpha_u8);
+        let mode_tag = 2u8 + u8::from(layout.back_row_rect.is_some()) * 10;
+        let key = (data.folder_path.clone(), icon_px, is_dark, mode_tag, custom_tint, alpha_u8);
 
         if self.baked_key.as_ref() != Some(&key) || self.baked_slots.len() != data.items.len() {
             self.baked_slots.clear();
@@ -728,7 +775,58 @@ impl FanStackPipeline {
                     None,
                 );
             }
+            // Separador horizontal debajo del botón "‹ Atrás" si aplica
+            if let Some(top_sep) = layout.top_separator_y {
+                let tsep_y = (top_sep - by + pad) * scale;
+                let mut tsep_pb = resvg::tiny_skia::PathBuilder::new();
+                tsep_pb.move_to((pad + 10.0) * scale, tsep_y);
+                tsep_pb.line_to((pad + bw - 10.0) * scale, tsep_y);
+                if let Some(tsep_path) = tsep_pb.finish() {
+                    let mut tsep_paint = resvg::tiny_skia::Paint::default();
+                    tsep_paint.anti_alias = true;
+                    tsep_paint.set_color(if is_dark {
+                        resvg::tiny_skia::Color::from_rgba8(255, 255, 255, 34)
+                    } else {
+                        resvg::tiny_skia::Color::from_rgba8(0, 0, 0, 28)
+                    });
+                    let stroke = resvg::tiny_skia::Stroke {
+                        width: (1.0 * scale).max(1.0),
+                        ..Default::default()
+                    };
+                    bg_pm.stroke_path(
+                        &tsep_path,
+                        &tsep_paint,
+                        &stroke,
+                        resvg::tiny_skia::Transform::identity(),
+                        None,
+                    );
+                }
+            }
+
             self.grid_bg = Some(self.upload_sprite(device, queue, bg_w, bg_h, bg_pm.data()));
+
+            // Botón "Atrás" superior con flecha SVG espejada si estamos en subcarpeta
+            if let Some([_, _, brw, brh]) = layout.back_row_rect {
+                let bpw = (brw * scale).ceil().max(24.0) as u32;
+                let bph = (brh * scale).ceil().max(16.0) as u32;
+                let mut bpm = Pixmap::new(bpw, bph).unwrap();
+                draw_back_arrow(&mut bpm, scale, text_color, 8.0);
+                draw_text_centered(
+                    font_system,
+                    &mut self.swash_cache,
+                    &mut bpm,
+                    &layout.back_button_label,
+                    25.0 * scale,
+                    0.0,
+                    (bpw as f32 - 30.0 * scale).max(10.0),
+                    bph as f32,
+                    14.2 * scale,
+                    text_color,
+                );
+                self.back_button = Some(self.upload_sprite(device, queue, bpw, bph, bpm.data()));
+            } else {
+                self.back_button = None;
+            }
 
             // 2. Filas (ícono pequeño + etiqueta)
             for (item, slot) in data.items.iter().zip(layout.slots.iter()) {
@@ -744,11 +842,8 @@ impl FanStackPipeline {
                 let pw = (slot.label_rect[2] * scale).ceil().max(16.0) as u32;
                 let ph = (slot.label_rect[3] * scale).ceil().max(12.0) as u32;
                 let mut pm = Pixmap::new(pw, ph).unwrap();
-                let display_name = if item.is_dir {
-                    format!("{}  ▸", truncate_single_line(&item.name, 28))
-                } else {
-                    truncate_single_line(&item.name, 32)
-                };
+                let display_name = truncate_single_line(&item.name, if item.is_dir { 26 } else { 32 });
+                let right_reserve = if item.is_dir { 22.0 * scale } else { 8.0 * scale };
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
@@ -756,11 +851,14 @@ impl FanStackPipeline {
                     &display_name,
                     4.0 * scale,
                     0.0,
-                    (pw as f32 - 8.0 * scale).max(10.0),
+                    (pw as f32 - right_reserve).max(10.0),
                     ph as f32,
-                    12.0 * scale,
+                    14.2 * scale,
                     text_color,
                 );
+                if item.is_dir {
+                    draw_list_folder_arrow(&mut pm, scale, text_color);
+                }
                 let label_sprite = self.upload_sprite(device, queue, pw, ph, pm.data());
                 self.baked_slots.push(BakedSlot {
                     icon: icon_sprite,
@@ -845,6 +943,17 @@ impl FanStackPipeline {
             };
             queue.write_buffer(&label.uniform_buffer, 0, bytemuck::bytes_of(&u));
         }
+        if let (Some(ref back), Some([bx, by, bw, bh])) = (&self.back_button, layout.back_row_rect) {
+            let u = QuadUniform {
+                center: [(bx + bw * 0.5) * scale, (by + bh * 0.5) * scale],
+                size: [bw * scale, bh * scale],
+                resolution: res,
+                angle_rad: 0.0,
+                opacity,
+                tint: if hover_back { hover_tint } else { no_tint },
+            };
+            queue.write_buffer(&back.uniform_buffer, 0, bytemuck::bytes_of(&u));
+        }
 
         self.visible = opacity > 0.001;
     }
@@ -858,6 +967,7 @@ impl FanStackPipeline {
         self.grid_bg = None;
         self.more_circle = None;
         self.more_label = None;
+        self.back_button = None;
         self.baked_key = None;
     }
 
@@ -882,6 +992,10 @@ impl FanStackPipeline {
         }
         if let Some(ref circle) = self.more_circle {
             rpass.set_bind_group(0, &circle.bind_group, &[]);
+            rpass.draw(0..6, 0..1);
+        }
+        if let Some(ref back) = self.back_button {
+            rpass.set_bind_group(0, &back.bind_group, &[]);
             rpass.draw(0..6, 0..1);
         }
     }
@@ -1150,5 +1264,117 @@ fn draw_grid_panel(
     apb.close();
     if let Some(apath) = apb.finish() {
         pm.fill_path(&apath, &fill, resvg::tiny_skia::FillRule::Winding, resvg::tiny_skia::Transform::identity(), None);
+    }
+}
+
+
+fn draw_list_folder_arrow(pixmap: &mut Pixmap, scale: f32, color: Color) {
+    let opt = resvg::usvg::Options::default();
+    let Ok(tree) = resvg::usvg::Tree::from_data(ARROW_LIST_FOLDER_SVG, &opt) else {
+        return;
+    };
+    let arrow_sz = (11.0 * scale).round().max(8.0) as u32;
+    let Some(mut apm) = Pixmap::new(arrow_sz, arrow_sz) else {
+        return;
+    };
+    let svg_sz = tree.size();
+    let sx = arrow_sz as f32 / svg_sz.width().max(1.0);
+    let sy = arrow_sz as f32 / svg_sz.height().max(1.0);
+    resvg::render(&tree, Transform::from_scale(sx, sy), &mut apm.as_mut());
+
+    let tr = color.r() as u32;
+    let tg = color.g() as u32;
+    let tb = color.b() as u32;
+    let ta = ((color.a() as u32) * 190) / 255;
+
+    let ox = (pixmap.width() as i32 - arrow_sz as i32 - (6.0 * scale).round() as i32).max(0);
+    let oy = (pixmap.height() as i32 - arrow_sz as i32) / 2;
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+    let dst = pixmap.data_mut();
+    let src = apm.data();
+
+    for y in 0..arrow_sz as i32 {
+        let dy = oy + y;
+        if dy < 0 || dy >= ph {
+            continue;
+        }
+        for x in 0..arrow_sz as i32 {
+            let dx = ox + x;
+            if dx < 0 || dx >= pw {
+                continue;
+            }
+            let si = ((y as u32 * arrow_sz + x as u32) * 4) as usize;
+            let sa = (src[si + 3] as u32 * ta) / 255;
+            if sa == 0 {
+                continue;
+            }
+            let di = ((dy as u32 * pw as u32 + dx as u32) * 4) as usize;
+            let sr = (tr * sa) / 255;
+            let sg = (tg * sa) / 255;
+            let sb = (tb * sa) / 255;
+            let inv = 255 - sa;
+            dst[di] = (sr + (dst[di] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 1] = (sg + (dst[di + 1] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 2] = (sb + (dst[di + 2] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 3] = (sa + (dst[di + 3] as u32 * inv) / 255).min(255) as u8;
+        }
+    }
+}
+
+
+fn draw_back_arrow(pixmap: &mut Pixmap, scale: f32, color: Color, left_pad: f32) {
+    let opt = resvg::usvg::Options::default();
+    let Ok(tree) = resvg::usvg::Tree::from_data(ARROW_LIST_FOLDER_SVG, &opt) else {
+        return;
+    };
+    let arrow_sz = (11.0 * scale).round().max(8.0) as u32;
+    let Some(mut apm) = Pixmap::new(arrow_sz, arrow_sz) else {
+        return;
+    };
+    let svg_sz = tree.size();
+    let sx = arrow_sz as f32 / svg_sz.width().max(1.0);
+    let sy = arrow_sz as f32 / svg_sz.height().max(1.0);
+    resvg::render(&tree, Transform::from_scale(sx, sy), &mut apm.as_mut());
+
+    let tr = color.r() as u32;
+    let tg = color.g() as u32;
+    let tb = color.b() as u32;
+    let ta = ((color.a() as u32) * 210) / 255;
+
+    let ox = (left_pad * scale).round() as i32;
+    let oy = (pixmap.height() as i32 - arrow_sz as i32) / 2;
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+    let dst = pixmap.data_mut();
+    let src = apm.data();
+
+    for y in 0..arrow_sz as i32 {
+        let dy = oy + y;
+        if dy < 0 || dy >= ph {
+            continue;
+        }
+        for x in 0..arrow_sz as i32 {
+            let dx = ox + x;
+            if dx < 0 || dx >= pw {
+                continue;
+            }
+            // Espejado horizontal: leer de derecha a izquierda
+            let src_x = arrow_sz - 1 - x as u32;
+            let si = ((y as u32 * arrow_sz + src_x) * 4) as usize;
+            let sa = (src[si + 3] as u32 * ta) / 255;
+            if sa == 0 {
+                continue;
+            }
+            let di = ((dy as u32 * pw as u32 + dx as u32) * 4) as usize;
+            let sr = (tr * sa) / 255;
+            let sg = (tg * sa) / 255;
+            let sb = (tb * sa) / 255;
+            let inv = 255 - sa;
+            dst[di] = (sr + (dst[di] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 1] = (sg + (dst[di + 1] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 2] = (sb + (dst[di + 2] as u32 * inv) / 255).min(255) as u8;
+            dst[di + 3] = (sa + (dst[di + 3] as u32 * inv) / 255).min(255) as u8;
+        }
     }
 }

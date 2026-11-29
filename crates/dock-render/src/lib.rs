@@ -138,6 +138,29 @@ fn fc_match_file(pattern: &str) -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
 }
 
+/// Detecta si un archivo TrueType/OpenType es una fuente variable buscando la tabla `fvar`.
+fn is_variable_font(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 {
+        return false;
+    }
+    let sfnt = &bytes[0..4];
+    let valid_sfnt = matches!(sfnt, b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"typ1");
+    if !valid_sfnt {
+        return false;
+    }
+    let num_tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+    for i in 0..num_tables {
+        let offset = 12 + i * 16;
+        if offset + 4 > bytes.len() {
+            break;
+        }
+        if &bytes[offset..offset + 4] == b"fvar" {
+            return true;
+        }
+    }
+    false
+}
+
 fn build_minimal_font_system() -> cosmic_text::FontSystem {
     let locale = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LANG"))
@@ -149,13 +172,31 @@ fn build_minimal_font_system() -> cosmic_text::FontSystem {
     let mut db = cosmic_text::fontdb::Database::new();
     let mut loaded_paths = std::collections::HashSet::new();
     let mut resolved_family: Option<String> = None;
+    let mut skipped_variable: Vec<std::path::PathBuf> = Vec::new();
 
-    let mut load_path = |path: std::path::PathBuf, db: &mut cosmic_text::fontdb::Database| {
-        if !loaded_paths.insert(path.clone()) {
-            return;
+    let mut load_path = |path: std::path::PathBuf,
+                         allow_variable: bool,
+                         db: &mut cosmic_text::fontdb::Database,
+                         skipped: Option<&mut Vec<std::path::PathBuf>>|
+     -> bool {
+        if loaded_paths.contains(&path) {
+            return true;
         }
         match std::fs::read(&path) {
             Ok(bytes) => {
+                if !allow_variable && is_variable_font(&bytes) {
+                    tracing::info!(
+                        ?path,
+                        "Fuente variable (tabla fvar) detectada; buscando variante estática"
+                    );
+                    if let Some(skipped) = skipped {
+                        if !skipped.contains(&path) {
+                            skipped.push(path);
+                        }
+                    }
+                    return false;
+                }
+                loaded_paths.insert(path);
                 let ids = db.load_font_source(cosmic_text::fontdb::Source::Binary(
                     std::sync::Arc::new(bytes),
                 ));
@@ -166,32 +207,62 @@ fn build_minimal_font_system() -> cosmic_text::FontSystem {
                         }
                     }
                 }
+                true
             }
             Err(err) => {
                 tracing::warn!(?path, %err, "No se pudo leer archivo de fuente del sistema");
+                false
             }
         }
     };
 
     if let Some((kde_family, file_path)) = detect_kde_font() {
+        let mut loaded_static = false;
         if let Some(path) = file_path {
-            load_path(path, &mut db);
+            loaded_static |= load_path(path, false, &mut db, Some(&mut skipped_variable));
         }
         for variant in [
-            format!("{kde_family}:weight=regular"),
-            format!("{kde_family}:weight=medium"),
-            format!("{kde_family}:weight=bold"),
+            format!("{kde_family}:weight=regular:variable=false"),
+            format!("{kde_family}:weight=medium:variable=false"),
+            format!("{kde_family}:weight=bold:variable=false"),
         ] {
             if let Some(path) = fc_match_file(&variant) {
-                load_path(path, &mut db);
+                loaded_static |= load_path(path, false, &mut db, Some(&mut skipped_variable));
+            }
+        }
+        // Si la familia de KDE solo existe como variable, intentar sans-serif estática
+        if !loaded_static {
+            for variant in [
+                "sans-serif:weight=regular:variable=false",
+                "sans-serif:weight=medium:variable=false",
+                "sans-serif:weight=bold:variable=false",
+            ] {
+                if let Some(path) = fc_match_file(variant) {
+                    loaded_static |= load_path(path, false, &mut db, Some(&mut skipped_variable));
+                }
+            }
+        }
+        // Último recurso: cargar la fuente variable si no hubo ninguna estática disponible
+        if !loaded_static {
+            for path in skipped_variable.drain(..) {
+                load_path(path, true, &mut db, None);
             }
         }
         let family_name = resolved_family.clone().unwrap_or(kde_family);
         db.set_sans_serif_family(&family_name);
     } else {
-        for variant in ["sans-serif", "sans-serif:weight=medium", "sans-serif:weight=bold"] {
+        for variant in [
+            "sans-serif:weight=regular:variable=false",
+            "sans-serif:weight=medium:variable=false",
+            "sans-serif:weight=bold:variable=false",
+        ] {
             if let Some(path) = fc_match_file(variant) {
-                load_path(path, &mut db);
+                load_path(path, false, &mut db, Some(&mut skipped_variable));
+            }
+        }
+        if db.faces().next().is_none() {
+            for path in skipped_variable.drain(..) {
+                load_path(path, true, &mut db, None);
             }
         }
         if let Some(ref family_name) = resolved_family {
@@ -673,6 +744,7 @@ impl DockRenderer {
         layout: &dock_core::stack::GridLayout,
         hovered_slot: Option<usize>,
         hover_more: bool,
+        hover_back: bool,
         is_dark: bool,
         custom_tint: Option<[u8; 3]>,
         glass_opacity: f32,
@@ -689,6 +761,7 @@ impl DockRenderer {
             self.scale_factor,
             hovered_slot,
             hover_more,
+            hover_back,
             is_dark,
             custom_tint,
             glass_opacity,
@@ -705,6 +778,7 @@ impl DockRenderer {
         layout: &dock_core::stack::ListLayout,
         hovered_slot: Option<usize>,
         hover_more: bool,
+        hover_back: bool,
         is_dark: bool,
         custom_tint: Option<[u8; 3]>,
         glass_opacity: f32,
@@ -721,6 +795,7 @@ impl DockRenderer {
             self.scale_factor,
             hovered_slot,
             hover_more,
+            hover_back,
             is_dark,
             custom_tint,
             glass_opacity,

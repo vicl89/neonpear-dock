@@ -109,10 +109,12 @@ enum StackLayout {
 struct FanStackState {
     entry_idx: usize,
     view_mode: dock_core::FolderViewMode,
+    nav_stack: Vec<String>,
     data: dock_core::stack::FanStackData,
     layout: StackLayout,
     hovered_slot: Option<usize>,
     hover_more: bool,
+    hover_back: bool,
     progress: f32,
     closing: bool,
     dirty: bool,
@@ -120,7 +122,11 @@ struct FanStackState {
 }
 
 impl FanStackState {
-    fn hit_test(&self, x: f32, y: f32) -> (Option<usize>, bool) {
+    fn can_go_back(&self) -> bool {
+        self.nav_stack.len() > 1
+    }
+
+    fn hit_test(&self, x: f32, y: f32) -> (Option<usize>, bool, bool) {
         match &self.layout {
             StackLayout::Fan(layout) => {
                 for (i, slot) in layout.slots.iter().enumerate() {
@@ -133,47 +139,57 @@ impl FanStackState {
                         && y >= slot.label_y
                         && y <= slot.label_y + slot.label_h;
                     if in_icon || in_label {
-                        return (Some(i), false);
+                        return (Some(i), false, false);
                     }
                 }
                 if let Some([cx, cy]) = layout.more_button_center {
                     let r = layout.more_button_radius + 4.0;
                     if (x - cx).hypot(y - cy) <= r {
-                        return (None, true);
+                        return (None, true, false);
                     }
                 }
                 if let Some([lx, ly, lw, lh]) = layout.more_label_rect {
                     if x >= lx && x <= lx + lw && y >= ly && y <= ly + lh {
-                        return (None, true);
+                        return (None, true, false);
                     }
                 }
-                (None, false)
+                (None, false, false)
             }
             StackLayout::Grid(layout) => {
+                if let Some([bx, by, bw, bh]) = layout.back_button_rect {
+                    if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                        return (None, false, true);
+                    }
+                }
                 for (i, slot) in layout.slots.iter().enumerate() {
                     let [cx, cy, cw, ch] = slot.cell_rect;
                     if x >= cx && x <= cx + cw && y >= cy && y <= cy + ch {
-                        return (Some(i), false);
+                        return (Some(i), false, false);
                     }
                 }
                 let [cx, cy, cw, ch] = layout.open_button_slot.cell_rect;
                 if x >= cx && x <= cx + cw && y >= cy && y <= cy + ch {
-                    return (None, true);
+                    return (None, true, false);
                 }
-                (None, false)
+                (None, false, false)
             }
             StackLayout::List(layout) => {
+                if let Some([bx, by, bw, bh]) = layout.back_row_rect {
+                    if x >= bx && x <= bx + bw && y >= by && y <= by + bh {
+                        return (None, false, true);
+                    }
+                }
                 for (i, slot) in layout.slots.iter().enumerate() {
                     let [rx, ry, rw, rh] = slot.row_rect;
                     if x >= rx && x <= rx + rw && y >= ry && y <= ry + rh {
-                        return (Some(i), false);
+                        return (Some(i), false, false);
                     }
                 }
                 let [rx, ry, rw, rh] = layout.open_row_rect;
                 if x >= rx && x <= rx + rw && y >= ry && y <= ry + rh {
-                    return (None, true);
+                    return (None, true, false);
                 }
-                (None, false)
+                (None, false, false)
             }
         }
     }
@@ -1168,6 +1184,7 @@ impl DockApp {
                             self.config.position,
                             fs.progress,
                             self.config.language.resolve(),
+                            fs.can_go_back(),
                         );
                         if fs.dirty {
                             let tint_rgb = if matches!(self.config.glass_theme, dock_core::GlassTheme::Custom) {
@@ -1180,6 +1197,7 @@ impl DockApp {
                                 &list_layout,
                                 fs.hovered_slot,
                                 fs.hover_more,
+                                fs.hover_back,
                                 effective_dark >= 0.5,
                                 tint_rgb,
                                 self.config.glass_opacity,
@@ -1200,6 +1218,7 @@ impl DockApp {
                             self.config.position,
                             fs.progress,
                             self.config.language.resolve(),
+                            fs.can_go_back(),
                         );
                         if fs.dirty {
                             let tint_rgb = if matches!(self.config.glass_theme, dock_core::GlassTheme::Custom) {
@@ -1212,6 +1231,7 @@ impl DockApp {
                                 &grid_layout,
                                 fs.hovered_slot,
                                 fs.hover_more,
+                                fs.hover_back,
                                 effective_dark >= 0.5,
                                 tint_rgb,
                                 self.config.glass_opacity,
@@ -1484,10 +1504,14 @@ impl PointerHandler for DockApp {
                     let pos = (event.position.0 as f32, event.position.1 as f32);
                     self.physics.set_cursor(Some(pos));
                     if let Some(ref mut fs) = self.fan_stack {
-                        let (slot_hit, more_hit) = fs.hit_test(pos.0, pos.1);
-                        if slot_hit != fs.hovered_slot || more_hit != fs.hover_more {
+                        let (slot_hit, more_hit, back_hit) = fs.hit_test(pos.0, pos.1);
+                        if slot_hit != fs.hovered_slot
+                            || more_hit != fs.hover_more
+                            || back_hit != fs.hover_back
+                        {
                             fs.hovered_slot = slot_hit;
                             fs.hover_more = more_hit;
+                            fs.hover_back = back_hit;
                             fs.dirty = true;
                         }
                     }
@@ -1666,9 +1690,40 @@ impl PointerHandler for DockApp {
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                     if let Some(ref mut fs) = self.fan_stack {
                         let pos = (event.position.0 as f32, event.position.1 as f32);
-                        let (slot_hit, more_hit) = fs.hit_test(pos.0, pos.1);
-                        if let Some(slot_idx) = slot_hit {
-                            if let Some(item) = fs.data.items.get(slot_idx) {
+                        let (slot_hit, more_hit, back_hit) = fs.hit_test(pos.0, pos.1);
+                        let max_items = match fs.view_mode {
+                            dock_core::FolderViewMode::Grid => 24,
+                            dock_core::FolderViewMode::List => 16,
+                            _ => 8,
+                        };
+                        if back_hit && fs.can_go_back() {
+                            fs.nav_stack.pop();
+                            if let Some(prev_path) = fs.nav_stack.last().cloned() {
+                                fs.data = dock_core::stack::build_folder_stack_data(&prev_path, max_items);
+                                fs.hovered_slot = None;
+                                fs.hover_more = false;
+                                fs.hover_back = false;
+                                fs.dirty = true;
+                                needs_redraw = true;
+                                continue;
+                            }
+                        } else if let Some(slot_idx) = slot_hit {
+                            if let Some(item) = fs.data.items.get(slot_idx).cloned() {
+                                if item.is_dir
+                                    && matches!(
+                                        fs.view_mode,
+                                        dock_core::FolderViewMode::Grid | dock_core::FolderViewMode::List
+                                    )
+                                {
+                                    fs.nav_stack.push(item.path.clone());
+                                    fs.data = dock_core::stack::build_folder_stack_data(&item.path, max_items);
+                                    fs.hovered_slot = None;
+                                    fs.hover_more = false;
+                                    fs.hover_back = false;
+                                    fs.dirty = true;
+                                    needs_redraw = true;
+                                    continue;
+                                }
                                 let _ = std::process::Command::new("xdg-open")
                                     .arg(&item.path)
                                     .spawn();
@@ -1850,6 +1905,7 @@ impl PointerHandler for DockApp {
                                                     self.config.position,
                                                     0.05,
                                                     self.config.language.resolve(),
+                                                    false,
                                                 ))
                                             }
                                             dock_core::FolderViewMode::Grid => {
@@ -1863,6 +1919,7 @@ impl PointerHandler for DockApp {
                                                     self.config.position,
                                                     0.05,
                                                     self.config.language.resolve(),
+                                                    false,
                                                 ))
                                             }
                                             _ => StackLayout::Fan(dock_core::stack::compute_fan_layout(
@@ -1877,13 +1934,16 @@ impl PointerHandler for DockApp {
                                                 self.config.language.resolve(),
                                             )),
                                         };
+                                        let root_path = data.folder_path.clone();
                                         self.fan_stack = Some(FanStackState {
                                             entry_idx: idx,
                                             view_mode: resolved_mode,
+                                            nav_stack: vec![root_path],
                                             data,
                                             layout,
                                             hovered_slot: None,
                                             hover_more: false,
+                                            hover_back: false,
                                             progress: 0.05,
                                             closing: false,
                                             dirty: true,

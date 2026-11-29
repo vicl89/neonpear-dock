@@ -2,6 +2,15 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [0.6.0] - En desarrollo
+### Añadido
+- Navegación dentro de subcarpetas en los modos **Cuadrícula (Grid)** y **Lista (List)** con historial de rutas (`nav_stack`) y botón **Atrás** traducido a los 9 idiomas soportados.
+- Ícono SVG dedicado `arrow_list_folder.svg` con tinte dinámico adaptado al tema (claro, oscuro y personalizado) para subcarpetas en modo Lista y espejado horizontalmente en el botón **Atrás**.
+- Detección automática de fuentes variables (tabla OpenType `fvar`) en `dock-render`: cuando la tipografía del sistema es variable, busca variantes estáticas equivalentes (`:variable=false`) para preservar el peso `Medium`/`Bold` en `cosmic-text`.
+
+### Corregido y mejorado
+- Ajuste de tamaño tipográfico en filas de Lista (`14.2 * scale`) y desplazamiento del título en Cuadrícula para evitar empalmes con el botón **Atrás**.
+
 ## [0.5.5] - 2026-11-25
 ### Añadido
 - Modos de vista **Cuadrícula (Grid)** y **Lista (List)** para carpetas fijadas en el dock, además de Abanico y Automático.

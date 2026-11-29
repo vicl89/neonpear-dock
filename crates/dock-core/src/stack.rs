@@ -453,6 +453,8 @@ pub struct GridSlotGeometry {
 pub struct GridLayout {
     pub box_rect: [f32; 4],   // [x, y, w, h]
     pub header_rect: [f32; 4],
+    pub back_button_rect: Option<[f32; 4]>,
+    pub back_button_label: String,
     pub arrow_tip: [f32; 2],
     pub position: crate::DockPosition,
     pub slots: Vec<GridSlotGeometry>,
@@ -473,6 +475,7 @@ pub fn compute_grid_layout(
     position: crate::DockPosition,
     progress: f32,
     language: crate::Language,
+    can_go_back: bool,
 ) -> GridLayout {
     let t = ease_out_cubic(progress);
     let total_cells = data.items.len() + 1; // +1 para el botón "Abrir en gestor de archivos"
@@ -544,9 +547,17 @@ pub fn compute_grid_layout(
     let open_button_slot = make_slot(data.items.len());
     let menu_t = crate::i18n::menu_strings(language);
 
+    let back_button_rect = if can_go_back {
+        Some([box_x + 12.0, box_y + 6.0, 92.0_f32.min(box_w * 0.35), header_h - 10.0])
+    } else {
+        None
+    };
+
     GridLayout {
         box_rect: [box_x, box_y, box_w, box_h],
         header_rect: [box_x + 16.0, box_y + 4.0, box_w - 32.0, header_h - 4.0],
+        back_button_rect,
+        back_button_label: menu_t.back.to_string(),
         arrow_tip,
         position,
         slots,
@@ -569,6 +580,9 @@ pub struct ListSlotGeometry {
 #[derive(Debug, Clone)]
 pub struct ListLayout {
     pub box_rect: [f32; 4],   // [x, y, w, h]
+    pub back_row_rect: Option<[f32; 4]>,
+    pub top_separator_y: Option<f32>,
+    pub back_button_label: String,
     pub arrow_tip: [f32; 2],
     pub position: crate::DockPosition,
     pub slots: Vec<ListSlotGeometry>,
@@ -590,6 +604,7 @@ pub fn compute_list_layout(
     position: crate::DockPosition,
     progress: f32,
     language: crate::Language,
+    can_go_back: bool,
 ) -> ListLayout {
     let t = ease_out_cubic(progress);
     let menu_t = crate::i18n::menu_strings(language);
@@ -612,7 +627,8 @@ pub fn compute_list_layout(
     let box_w = (max_chars * 9.0 + 68.0).clamp(250.0, 384.0).ceil();
     let visible_rows = data.items.len();
     let list_h = visible_rows as f32 * row_h;
-    let box_h = (pad_y * 2.0 + list_h + sep_h + row_h).ceil();
+    let back_extra_h = if can_go_back { row_h + sep_h } else { 0.0 };
+    let box_h = (pad_y * 2.0 + back_extra_h + list_h + sep_h + row_h).ceil();
 
     let margin = 10.0_f32;
     let dock_gap = (icon_size * 0.65).max(34.0);
@@ -648,6 +664,16 @@ pub fn compute_list_layout(
     let mut slots = Vec::with_capacity(visible_rows);
     let mut cy = box_y + pad_y;
 
+    let (back_row_rect, top_separator_y) = if can_go_back {
+        let br = [box_x + pad_x, cy, row_w, row_h];
+        cy += row_h;
+        let ts = cy + sep_h * 0.5;
+        cy += sep_h;
+        (Some(br), Some(ts))
+    } else {
+        (None, None)
+    };
+
     for _ in 0..visible_rows {
         let rx = box_x + pad_x;
         let ix = rx + 6.0;
@@ -668,6 +694,9 @@ pub fn compute_list_layout(
 
     ListLayout {
         box_rect: [box_x, box_y, box_w, box_h],
+        back_row_rect,
+        top_separator_y,
+        back_button_label: menu_t.back.to_string(),
         arrow_tip,
         position,
         slots,
