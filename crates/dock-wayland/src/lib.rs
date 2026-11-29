@@ -109,6 +109,7 @@ enum StackLayout {
 struct FanStackState {
     entry_idx: usize,
     view_mode: dock_core::FolderViewMode,
+    sort_order: dock_core::FolderSortOrder,
     nav_stack: Vec<String>,
     data: dock_core::stack::FanStackData,
     layout: StackLayout,
@@ -738,6 +739,7 @@ impl DockApp {
                 let before = self.config.pinned_folders.len();
                 self.config.pinned_folders.retain(|p| p != &folder_path);
                 self.config.folder_view_modes.remove(&folder_path);
+                self.config.folder_sort_orders.remove(&folder_path);
                 if self.config.pinned_folders.len() != before {
                     let _ = self.config.save();
                     self.sync_dock_state();
@@ -748,6 +750,14 @@ impl DockApp {
                     self.config.folder_view_modes.remove(&path);
                 } else {
                     self.config.folder_view_modes.insert(path, mode);
+                }
+                let _ = self.config.save();
+            }
+            ContextMenuAction::SetFolderSortOrder { path, sort } => {
+                if sort == dock_core::FolderSortOrder::DateModified {
+                    self.config.folder_sort_orders.remove(&path);
+                } else {
+                    self.config.folder_sort_orders.insert(path, sort);
                 }
                 let _ = self.config.save();
             }
@@ -1062,6 +1072,8 @@ impl DockApp {
         }
         if fan_close_done {
             self.fan_stack = None;
+                    self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+                    self.layer_surface.commit();
             self.sync_canvas_size();
         }
         let phys_anim = self.physics.step(dt, &self.config) || fan_anim;
@@ -1648,6 +1660,8 @@ impl PointerHandler for DockApp {
                 PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
                     if self.fan_stack.is_some() {
                         self.fan_stack = None;
+                    self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+                    self.layer_surface.commit();
                     }
                     self.menu_pressed_item = None;
                     self.menu_leave_deadline = None;
@@ -1660,11 +1674,24 @@ impl PointerHandler for DockApp {
                                 }
                                 DockEntryKind::Trash { .. } | DockEntryKind::Spacer { .. } | DockEntryKind::Launchpad | DockEntryKind::MountedDrive(_) | DockEntryKind::Folder { .. } => Vec::new(),
                             };
-                            let folder_view_mode = match &entry.kind {
-                                DockEntryKind::Folder { path } => self.config.folder_view_mode(path),
-                                _ => dock_core::FolderViewMode::Auto,
+                            let (folder_view_mode, folder_sort_order) = match &entry.kind {
+                                DockEntryKind::Folder { path } => (
+                                    self.config.folder_view_mode(path),
+                                    self.config.folder_sort_order(path),
+                                ),
+                                _ => (
+                                    dock_core::FolderViewMode::Auto,
+                                    dock_core::FolderSortOrder::DateModified,
+                                ),
                             };
-                            let items = build_menu_items_localized(entry, is_running, &open_windows, self.config.language, folder_view_mode);
+                            let items = build_menu_items_localized(
+                                entry,
+                                is_running,
+                                &open_windows,
+                                self.config.language,
+                                folder_view_mode,
+                                folder_sort_order,
+                            );
                             if self.physics.open_menu(idx, items) {
                                 self.hide_deadline = None;
                                 if !self.sync_canvas_size() {
@@ -1699,7 +1726,7 @@ impl PointerHandler for DockApp {
                         if back_hit && fs.can_go_back() {
                             fs.nav_stack.pop();
                             if let Some(prev_path) = fs.nav_stack.last().cloned() {
-                                fs.data = dock_core::stack::build_folder_stack_data(&prev_path, max_items);
+                                fs.data = dock_core::stack::build_folder_stack_data_sorted(&prev_path, max_items, fs.sort_order);
                                 fs.hovered_slot = None;
                                 fs.hover_more = false;
                                 fs.hover_back = false;
@@ -1716,7 +1743,7 @@ impl PointerHandler for DockApp {
                                     )
                                 {
                                     fs.nav_stack.push(item.path.clone());
-                                    fs.data = dock_core::stack::build_folder_stack_data(&item.path, max_items);
+                                    fs.data = dock_core::stack::build_folder_stack_data_sorted(&item.path, max_items, fs.sort_order);
                                     fs.hovered_slot = None;
                                     fs.hover_more = false;
                                     fs.hover_back = false;
@@ -1820,9 +1847,12 @@ impl PointerHandler for DockApp {
                                     let before = self.config.pinned_folders.len();
                                     self.config.pinned_folders.retain(|p| p != &folder_path);
                                     self.config.folder_view_modes.remove(&folder_path);
+                self.config.folder_sort_orders.remove(&folder_path);
                                     if self.config.pinned_folders.len() != before {
                                         if self.fan_stack.as_ref().is_some_and(|fs| fs.data.folder_path == folder_path) {
                                             self.fan_stack = None;
+                    self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+                    self.layer_surface.commit();
                                         }
                                         let _ = self.config.save();
                                         tracing::info!(folder = %folder_path, "Carpeta desfijada mediante arrastre");
@@ -1875,14 +1905,17 @@ impl PointerHandler for DockApp {
                                     }
                                 DockEntryKind::Folder { path } => {
                                         let configured_mode = self.config.folder_view_mode(path);
-                                        let mut data = if configured_mode == dock_core::FolderViewMode::Fan {
-                                            dock_core::stack::build_fan_stack_data(path, "")
+                                        let sort_order = self.config.folder_sort_order(path);
+                                        let max_init = if configured_mode == dock_core::FolderViewMode::Fan {
+                                            8
                                         } else {
-                                            dock_core::stack::build_folder_stack_data(
-                                                path,
-                                                dock_core::stack::MAX_GRID_ITEMS,
-                                            )
+                                            dock_core::stack::MAX_GRID_ITEMS
                                         };
+                                        let mut data = dock_core::stack::build_folder_stack_data_sorted(
+                                            path,
+                                            max_init,
+                                            sort_order,
+                                        );
                                         let resolved_mode = dock_core::stack::resolve_folder_view_mode(
                                             configured_mode,
                                             data.total_count,
@@ -1935,9 +1968,12 @@ impl PointerHandler for DockApp {
                                             )),
                                         };
                                         let root_path = data.folder_path.clone();
+                                        self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                                        self.layer_surface.commit();
                                         self.fan_stack = Some(FanStackState {
                                             entry_idx: idx,
                                             view_mode: resolved_mode,
+                                            sort_order,
                                             nav_stack: vec![root_path],
                                             data,
                                             layout,
@@ -2168,11 +2204,43 @@ impl KeyboardHandler for DockApp {
     fn press_key(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: KeyEvent,
+        event: KeyEvent,
     ) {
+        let mut redraw = false;
+        if let Some(ref mut fs) = self.fan_stack {
+            if event.keysym == Keysym::BackSpace && fs.can_go_back() {
+                let max_items = match fs.view_mode {
+                    dock_core::FolderViewMode::Grid => 24,
+                    dock_core::FolderViewMode::List => 16,
+                    _ => 8,
+                };
+                fs.nav_stack.pop();
+                if let Some(prev_path) = fs.nav_stack.last().cloned() {
+                    fs.data = dock_core::stack::build_folder_stack_data_sorted(
+                        &prev_path,
+                        max_items,
+                        fs.sort_order,
+                    );
+                    fs.hovered_slot = None;
+                    fs.hover_more = false;
+                    fs.hover_back = false;
+                    fs.dirty = true;
+                    redraw = true;
+                }
+            } else if event.keysym == Keysym::Escape {
+                fs.closing = true;
+                fs.dirty = true;
+                redraw = true;
+            }
+        }
+        if redraw {
+            let surf = self.layer_surface.wl_surface();
+            surf.frame(qh, surf.clone());
+            self.layer_surface.commit();
+        }
     }
 
     fn release_key(

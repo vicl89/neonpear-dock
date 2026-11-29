@@ -200,6 +200,14 @@ pub fn resolve_folder_view_mode(
 
 /// Lee el contenido de una carpeta con un límite configurable de elementos visibles.
 pub fn build_folder_stack_data(folder_path: &str, max_items: usize) -> FanStackData {
+    build_folder_stack_data_sorted(folder_path, max_items, crate::FolderSortOrder::DateModified)
+}
+
+pub fn build_folder_stack_data_sorted(
+    folder_path: &str,
+    max_items: usize,
+    sort_order: crate::FolderSortOrder,
+) -> FanStackData {
     let p = Path::new(folder_path);
     let folder_name = p
         .file_name()
@@ -237,7 +245,36 @@ pub fn build_folder_stack_data(folder_path: &str, max_items: usize) -> FanStackD
         }
     }
 
-    raw.sort_by(|a, b| b.0.cmp(&a.0));
+    match sort_order {
+        crate::FolderSortOrder::DateModified => {
+            raw.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+        }
+        crate::FolderSortOrder::Name => {
+            raw.sort_by(|a, b| {
+                b.1.is_dir
+                    .cmp(&a.1.is_dir)
+                    .then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()))
+            });
+        }
+        crate::FolderSortOrder::Type => {
+            raw.sort_by(|a, b| {
+                let ext_a = Path::new(&a.1.name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let ext_b = Path::new(&b.1.name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                b.1.is_dir
+                    .cmp(&a.1.is_dir)
+                    .then_with(|| ext_a.cmp(&ext_b))
+                    .then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()))
+            });
+        }
+    }
     let total_count = raw.len();
     let items: Vec<StackEntryItem> = raw
         .into_iter()

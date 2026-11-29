@@ -4,6 +4,8 @@ Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock
 
 ## [0.6.0] - En desarrollo
 ### Añadido
+- Ordenación del contenido de carpetas fijadas (**por nombre**, **por fecha de modificación** o **por tipo**) desde el menú contextual, con persistencia por carpeta y traducción a los 9 idiomas.
+- Navegación por teclado en *popovers* de carpetas: **Backspace** para volver a la carpeta anterior y **Escape** para cerrar.
 - Navegación dentro de subcarpetas en los modos **Cuadrícula (Grid)** y **Lista (List)** con historial de rutas (`nav_stack`) y botón **Atrás** traducido a los 9 idiomas soportados.
 - Ícono SVG dedicado `arrow_list_folder.svg` con tinte dinámico adaptado al tema (claro, oscuro y personalizado) para subcarpetas en modo Lista y espejado horizontalmente en el botón **Atrás**.
 - Detección automática de fuentes variables (tabla OpenType `fvar`) en `dock-render`: cuando la tipografía del sistema es variable, busca variantes estáticas equivalentes (`:variable=false`) para preservar el peso `Medium`/`Bold` en `cosmic-text`.

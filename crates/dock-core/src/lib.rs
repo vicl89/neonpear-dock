@@ -66,6 +66,15 @@ pub enum FolderViewMode {
     List,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderSortOrder {
+    #[default]
+    DateModified,
+    Name,
+    Type,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
@@ -93,6 +102,8 @@ pub struct DockConfig {
     pub pinned_folders: Vec<String>,
     #[serde(default)]
     pub folder_view_modes: std::collections::BTreeMap<String, FolderViewMode>,
+    #[serde(default)]
+    pub folder_sort_orders: std::collections::BTreeMap<String, FolderSortOrder>,
     pub icon_spacing: f32,
     pub pill_padding_x: f32,
     pub pill_padding_y: f32,
@@ -133,6 +144,7 @@ impl Default for DockConfig {
             show_mounted_drives: true,
             pinned_folders: Vec::new(),
             folder_view_modes: std::collections::BTreeMap::new(),
+            folder_sort_orders: std::collections::BTreeMap::new(),
             icon_spacing: 8.0,
             pill_padding_x: 12.0,
             pill_padding_y: 10.0,
@@ -277,6 +289,13 @@ pub struct MountedDrive {
 pub mod stack;
 
 impl DockConfig {
+    pub fn folder_sort_order(&self, path: &str) -> FolderSortOrder {
+        self.folder_sort_orders
+            .get(path)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn folder_view_mode(&self, path: &str) -> FolderViewMode {
         self.folder_view_modes.get(path).copied().unwrap_or_default()
     }

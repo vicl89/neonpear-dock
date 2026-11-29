@@ -52,6 +52,10 @@ pub enum ContextMenuAction {
         path: String,
         mode: crate::FolderViewMode,
     },
+    SetFolderSortOrder {
+        path: String,
+        sort: crate::FolderSortOrder,
+    },
     ToggleAutoHide,
     ToggleMagnification,
     ToggleRecentApps,
@@ -99,7 +103,7 @@ pub fn build_menu_items(
     is_running: bool,
     open_windows: &[OpenWindowItem],
 ) -> Vec<ContextMenuItem> {
-    build_menu_items_localized(entry, is_running, open_windows, crate::Language::Auto, crate::FolderViewMode::Auto)
+    build_menu_items_localized(entry, is_running, open_windows, crate::Language::Auto, crate::FolderViewMode::Auto, crate::FolderSortOrder::DateModified)
 }
 
 pub fn build_menu_items_localized(
@@ -108,6 +112,7 @@ pub fn build_menu_items_localized(
     open_windows: &[OpenWindowItem],
     language: crate::Language,
     folder_view_mode: crate::FolderViewMode,
+    folder_sort_order: crate::FolderSortOrder,
 ) -> Vec<ContextMenuItem> {
     let t = crate::i18n::menu_strings(language);
     let mut items = Vec::new();
@@ -301,6 +306,28 @@ pub fn build_menu_items_localized(
                     action: ContextMenuAction::SetFolderViewMode {
                         path: path.clone(),
                         mode,
+                    },
+                });
+            }
+            let sorts = [
+                (crate::FolderSortOrder::Name, t.sort_name),
+                (crate::FolderSortOrder::DateModified, t.sort_date),
+                (crate::FolderSortOrder::Type, t.sort_type),
+            ];
+            for (i, (sort, label_text)) in sorts.into_iter().enumerate() {
+                let label = if folder_sort_order == sort {
+                    format!("✓ {label_text}")
+                } else {
+                    format!("  {label_text}")
+                };
+                items.push(ContextMenuItem {
+                    label,
+                    enabled: true,
+                    destructive: false,
+                    separator_before: i == 0,
+                    action: ContextMenuAction::SetFolderSortOrder {
+                        path: path.clone(),
+                        sort,
                     },
                 });
             }

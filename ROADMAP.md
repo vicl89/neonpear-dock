@@ -11,7 +11,7 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **GUI / Stacks** | Ícono SVG dedicado para la flecha en modos Abanico y Cuadrícula (variante clara/oscura y selección adaptativa por luminancia en modo personalizado) | Media / Baja | `v0.6` | ✅ Completado |
 | **Interacción** | Quitar accesos fijados arrastrándolos fuera del dock (*drag & drop* hacia afuera) con animación fluida de presencia y reordenado | Alta / Baja | `v0.6` | ✅ Completado |
 | **Carpetas / Stacks** | Navegación dentro de subcarpetas (clic en `▸` en modo Lista/Grid) + botón "Atrás" | Alta / Media | `v0.6` | ✅ Completado |
-| **Carpetas / Stacks** | Ordenar contenido (por nombre, fecha de modificación o tipo) desde clic derecho | Media / Baja | `v0.6` | ⏳ Pendiente |
+| **Carpetas / Stacks** | Ordenar contenido (por nombre, fecha de modificación o tipo) desde clic derecho | Media / Baja | `v0.6` | ✅ Completado |
 | **Multi-monitor** | Selector de monitor específico o modo "seguir al cursor" en configuraciones multi-pantalla | Alta / Media | `v0.6` | ⏳ Pendiente |
 | **Ventanas y Flujo** | Vista previa de ventanas al pasar el cursor (miniaturas o lista de ventanas abiertas) | Alta / Alta | `v0.7` | ⏳ Pendiente |
 
