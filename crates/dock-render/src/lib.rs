@@ -702,6 +702,7 @@ impl DockRenderer {
     }
 
     /// Actualiza la textura del Fan Stack en abanico y lo marca visible.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_fan_stack(
         &mut self,
         data: &dock_core::stack::FanStackData,

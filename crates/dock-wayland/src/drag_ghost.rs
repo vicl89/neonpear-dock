@@ -159,8 +159,8 @@ impl DragGhost {
         for (src, dst) in self
             .icon
             .rgba_premul
-            .chunks_exact(4)
-            .zip(canvas.chunks_exact_mut(4))
+            .as_chunks::<4>().0.iter()
+            .zip(canvas.as_chunks_mut::<4>().0.iter_mut())
         {
             let r = (src[0] as f32 * opacity).round().clamp(0.0, 255.0) as u8;
             let g = (src[1] as f32 * opacity).round().clamp(0.0, 255.0) as u8;

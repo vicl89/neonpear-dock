@@ -1671,8 +1671,10 @@ mod tests {
             DockPosition::Left,
             DockPosition::Right,
         ] {
-            let mut cfg = DockConfig::default();
-            cfg.position = pos;
+            let cfg = DockConfig {
+                position: pos,
+                ..Default::default()
+            };
             let (w, h) = small.canvas_size(&cfg);
             let (lw, lh) = large.canvas_size(&cfg);
             let (pill_w, pill_h) = small.resting_pill_size(&cfg);
@@ -1719,8 +1721,10 @@ mod tests {
             DockPosition::Left,
             DockPosition::Right,
         ] {
-            let mut cfg = DockConfig::default();
-            cfg.position = pos;
+            let cfg = DockConfig {
+                position: pos,
+                ..Default::default()
+            };
             let items = build_dock_quick_menu(&cfg);
 
             assert!(physics.open_dock_menu(120.0, items));
@@ -1743,8 +1747,10 @@ mod tests {
             DockPosition::Left,
             DockPosition::Right,
         ] {
-            let mut cfg = DockConfig::default();
-            cfg.position = pos;
+            let cfg = DockConfig {
+                position: pos,
+                ..Default::default()
+            };
             let mut physics = DockPhysics::new(&entries, &cfg);
             let frame = physics.compute_frame(&cfg);
             assert_eq!(frame.icons.len(), entries.len());

@@ -111,6 +111,7 @@ pub struct FanStackPipeline {
     more_circle: Option<GpuSprite>,
     more_label: Option<GpuSprite>,
     back_button: Option<GpuSprite>,
+    #[allow(clippy::type_complexity)]
     baked_key: Option<(String, u32, bool, u8, Option<[u8; 3]>, u8)>,
     visible: bool,
 }
@@ -756,8 +757,7 @@ impl FanStackPipeline {
             sep_pb.move_to((pad + 10.0) * scale, sep_y);
             sep_pb.line_to((pad + bw - 10.0) * scale, sep_y);
             if let Some(sep_path) = sep_pb.finish() {
-                let mut sep_paint = resvg::tiny_skia::Paint::default();
-                sep_paint.anti_alias = true;
+                let mut sep_paint = resvg::tiny_skia::Paint { anti_alias: true, ..Default::default() };
                 sep_paint.set_color(if is_dark {
                     resvg::tiny_skia::Color::from_rgba8(255, 255, 255, 34)
                 } else {
@@ -782,8 +782,7 @@ impl FanStackPipeline {
                 tsep_pb.move_to((pad + 10.0) * scale, tsep_y);
                 tsep_pb.line_to((pad + bw - 10.0) * scale, tsep_y);
                 if let Some(tsep_path) = tsep_pb.finish() {
-                    let mut tsep_paint = resvg::tiny_skia::Paint::default();
-                    tsep_paint.anti_alias = true;
+                    let mut tsep_paint = resvg::tiny_skia::Paint { anti_alias: true, ..Default::default() };
                     tsep_paint.set_color(if is_dark {
                         resvg::tiny_skia::Color::from_rgba8(255, 255, 255, 34)
                     } else {
@@ -1006,8 +1005,7 @@ fn draw_pill(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, is_dark: bool)
     let Some(path) = rounded_rect_path(x, y, w, h, r) else {
         return;
     };
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
+    let mut paint = Paint { anti_alias: true, ..Default::default() };
     if is_dark {
         paint.set_color_rgba8(38, 40, 50, 210);
     } else {
@@ -1036,8 +1034,7 @@ fn draw_more_circle(
         None => is_dark,
     };
 
-    let mut bg = Paint::default();
-    bg.anti_alias = true;
+    let mut bg = Paint { anti_alias: true, ..Default::default() };
     if let Some([tr, tg, tb]) = custom_tint {
         let shift = |c: u8| -> u8 {
             if effective_dark {
@@ -1208,8 +1205,7 @@ fn draw_grid_panel(
     pb.quad_to(x, y, x + r, y);
     pb.close();
 
-    let mut fill = resvg::tiny_skia::Paint::default();
-    fill.anti_alias = true;
+    let mut fill = resvg::tiny_skia::Paint { anti_alias: true, ..Default::default() };
     let bg_alpha = alpha_u8.saturating_add(64).clamp(165, 242);
     fill.set_color(if let Some([tr, tg, tb]) = custom_tint {
         resvg::tiny_skia::Color::from_rgba8(tr, tg, tb, bg_alpha)
@@ -1222,8 +1218,7 @@ fn draw_grid_panel(
     if let Some(path) = pb.finish() {
         pm.fill_path(&path, &fill, resvg::tiny_skia::FillRule::Winding, resvg::tiny_skia::Transform::identity(), None);
 
-        let mut stroke_paint = resvg::tiny_skia::Paint::default();
-        stroke_paint.anti_alias = true;
+        let mut stroke_paint = resvg::tiny_skia::Paint { anti_alias: true, ..Default::default() };
         stroke_paint.set_color(if is_dark {
             resvg::tiny_skia::Color::from_rgba8(255, 255, 255, 36)
         } else {

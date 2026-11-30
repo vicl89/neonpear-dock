@@ -836,7 +836,7 @@ impl DockApp {
                 self.config.folder_view_modes.remove(&folder_path);
                 self.config.folder_sort_orders.remove(&folder_path);
                 if self.config.pinned_folders.len() != before {
-                    let _ = self.config.save();
+                    self.config.save();
                     self.sync_dock_state();
                 }
             }
@@ -846,7 +846,7 @@ impl DockApp {
                 } else {
                     self.config.folder_view_modes.insert(path, mode);
                 }
-                let _ = self.config.save();
+                self.config.save();
             }
             ContextMenuAction::SetFolderSortOrder { path, sort } => {
                 if sort == dock_core::FolderSortOrder::DateModified {
@@ -854,11 +854,11 @@ impl DockApp {
                 } else {
                     self.config.folder_sort_orders.insert(path, sort);
                 }
-                let _ = self.config.save();
+                self.config.save();
             }
             ContextMenuAction::SetMonitor(monitor) => {
                 self.config.monitor = monitor;
-                let _ = self.config.save();
+                self.config.save();
                 self.apply_monitor_config();
             }
             ContextMenuAction::EjectDrive {
@@ -1117,7 +1117,7 @@ impl DockApp {
 
         if self.fan_stack.is_some() {
             rects.clear();
-            rects.push((0, 0, cw as i32, ch as i32));
+            rects.push((0, 0, cw, ch));
         }
 
         if rects.is_empty() || self.last_input_rects == rects {
@@ -1945,7 +1945,7 @@ impl PointerHandler for DockApp {
                                             .iter()
                                             .map(|a| a.id.clone())
                                             .collect();
-                                        let _ = self.config.save();
+                                        self.config.save();
                                         tracing::info!(app = %removed.name, "Aplicación desfijada mediante arrastre");
                                         self.sync_dock_state();
                                     }
@@ -1961,7 +1961,7 @@ impl PointerHandler for DockApp {
                     self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
                     self.layer_surface.commit();
                                         }
-                                        let _ = self.config.save();
+                                        self.config.save();
                                         tracing::info!(folder = %folder_path, "Carpeta desfijada mediante arrastre");
                                         self.sync_dock_state();
                                     }
@@ -1977,7 +1977,7 @@ impl PointerHandler for DockApp {
                                 .iter()
                                 .map(|a| a.id.clone())
                                 .collect();
-                            let _ = self.config.save();
+                            self.config.save();
                             tracing::info!("Nuevo orden de aplicaciones fijadas guardado en config.toml");
                             }
                         }
@@ -2141,7 +2141,7 @@ impl PointerHandler for DockApp {
                         vertical.absolute
                     };
                     if delta.abs() > 0.0 && !self.physics.is_menu_open() {
-                        let ready = self.last_scroll.map_or(true, |t| {
+                        let ready = self.last_scroll.is_none_or(|t| {
                             t.elapsed() >= Duration::from_millis(SCROLL_CYCLE_COOLDOWN_MS)
                         });
                         if ready {
@@ -2855,7 +2855,7 @@ pub fn run_wayland_loop(
                             }
                         }
                         if changed {
-                            let _ = state.config.save();
+                            state.config.save();
                             state.sync_dock_state();
                         }
                     }
@@ -2916,7 +2916,7 @@ pub fn run_wayland_loop(
                             if desktop_id.is_empty() {
                                 continue;
                             }
-                            let resolved = state.catalog.resolve_pinned(&[desktop_id.clone()]);
+                            let resolved = state.catalog.resolve_pinned(std::slice::from_ref(&desktop_id));
                             if let Some(app) = resolved.into_iter().next() {
                                 let target = normalize_id(&app.id);
                                 if !state

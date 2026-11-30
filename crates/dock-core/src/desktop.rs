@@ -627,6 +627,7 @@ fn parse_desktop_file(
     let mut no_display = false;
     let mut hidden = false;
     let mut declared_actions: Vec<String> = Vec::new();
+    #[allow(clippy::type_complexity)]
     let mut action_map: std::collections::HashMap<String, (Option<String>, Option<String>, Option<String>)> =
         std::collections::HashMap::new();
 
