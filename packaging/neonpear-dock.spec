@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        0.5.5
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,11 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Sun Nov 29 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.6.0-1
+- Folder sorting (Name, Date Modified, Type) and Backspace/Escape navigation
+- Multi-monitor support (specific monitor or follow-cursor) with hot surface recreation
+- On-demand CJK/Cyrillic font loading in neonpear-dock-settings (~100 MB RAM reduction)
+
 * Wed Nov 25 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.5.5-1
 - Add Grid and List folder stack view modes with Wayland blur and custom tint support
 - Fix vertical dock alignment and input region handling for folder popovers
