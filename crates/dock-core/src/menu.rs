@@ -56,6 +56,7 @@ pub enum ContextMenuAction {
         path: String,
         sort: crate::FolderSortOrder,
     },
+    SetMonitor(Option<String>),
     ToggleAutoHide,
     ToggleMagnification,
     ToggleRecentApps,
@@ -409,9 +410,16 @@ pub fn layout_item_rects(x: f32, y: f32, width: f32, items: &[ContextMenuItem]) 
 
 /// Construye el menú rápido del dock al hacer clic derecho sobre un separador o espacio vacío.
 pub fn build_dock_quick_menu(config: &crate::DockConfig) -> Vec<ContextMenuItem> {
+    build_dock_quick_menu_with_monitors(config, &[])
+}
+
+pub fn build_dock_quick_menu_with_monitors(
+    config: &crate::DockConfig,
+    monitors: &[String],
+) -> Vec<ContextMenuItem> {
     let t = crate::i18n::menu_strings(config.language);
     let auto_hide_on = config.hide_mode != crate::HideMode::None;
-    vec![
+    let mut items = vec![
         ContextMenuItem {
             label: if auto_hide_on {
                 t.disable_autohide.to_string()
@@ -488,7 +496,44 @@ pub fn build_dock_quick_menu(config: &crate::DockConfig) -> Vec<ContextMenuItem>
             separator_before: true,
             action: ContextMenuAction::QuitDock,
         },
-    ]
+    ];
+    if monitors.len() > 1 {
+        let is_follow = config
+            .monitor
+            .as_deref()
+            .map(|m| m.trim().is_empty())
+            .unwrap_or(true);
+        items.push(ContextMenuItem {
+            label: if is_follow {
+                format!("✓ {}", t.monitor_follow_cursor)
+            } else {
+                format!("  {}", t.monitor_follow_cursor)
+            },
+            enabled: true,
+            destructive: false,
+            separator_before: true,
+            action: ContextMenuAction::SetMonitor(None),
+        });
+        for mon in monitors {
+            let selected = config
+                .monitor
+                .as_deref()
+                .map(|m| m.eq_ignore_ascii_case(mon))
+                .unwrap_or(false);
+            items.push(ContextMenuItem {
+                label: if selected {
+                    format!("✓ {mon}")
+                } else {
+                    format!("  {mon}")
+                },
+                enabled: true,
+                destructive: false,
+                separator_before: false,
+                action: ContextMenuAction::SetMonitor(Some(mon.clone())),
+            });
+        }
+    }
+    items
 }
 
 

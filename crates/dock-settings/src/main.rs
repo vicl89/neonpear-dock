@@ -152,19 +152,20 @@ fn resolve_font_path(pattern: &str) -> Option<String> {
     if path.is_empty() { None } else { Some(path) }
 }
 
-fn configure_system_font(ctx: &egui::Context) {
+fn configure_system_font(ctx: &egui::Context, language: dock_core::Language) {
     let mut fonts = egui::FontDefinitions::default();
     let mut loaded_paths = std::collections::HashSet::new();
     let mut loaded_names = Vec::new();
 
     let (primary_pattern, size_pt) = detect_kde_font_info();
-    let candidates = [
-        ("system_sans", primary_pattern.as_str()),
-        ("fallback_cyrillic", "sans-serif:lang=ru"),
-        ("fallback_cjk_zh", "sans-serif:lang=zh"),
-        ("fallback_cjk_ja", "sans-serif:lang=ja"),
-        ("fallback_cjk_ko", "sans-serif:lang=ko"),
-    ];
+    let mut candidates = vec![("system_sans", primary_pattern.as_str())];
+    match language {
+        dock_core::Language::Ru => candidates.push(("fallback_cyrillic", "sans-serif:lang=ru")),
+        dock_core::Language::Zh => candidates.push(("fallback_cjk_zh", "sans-serif:lang=zh")),
+        dock_core::Language::Ja => candidates.push(("fallback_cjk_ja", "sans-serif:lang=ja")),
+        dock_core::Language::Ko => candidates.push(("fallback_cjk_ko", "sans-serif:lang=ko")),
+        _ => {}
+    }
 
     for (name, pattern) in candidates {
         if let Some(path) = resolve_font_path(pattern) {
@@ -773,17 +774,40 @@ impl eframe::App for SettingsApp {
                                     });
                                     ui.horizontal(|ui| {
                                         ui.label(t.monitor_optional);
-                                        let mut mon =
-                                            self.config.monitor.clone().unwrap_or_default();
-                                        if ui.text_edit_singleline(&mut mon).changed() {
-                                            let trimmed = mon.trim().to_string();
-                                            self.config.monitor = if trimmed.is_empty() {
-                                                None
-                                            } else {
-                                                Some(trimmed)
-                                            };
-                                            self.dirty = true;
-                                        }
+                                        let detected = detect_connected_monitors();
+                                        let current_label = self
+                                            .config
+                                            .monitor
+                                            .as_deref()
+                                            .filter(|m| !m.trim().is_empty())
+                                            .unwrap_or(t.monitor_follow_cursor);
+                                        egui::ComboBox::from_id_salt("monitor_select")
+                                            .width(180.0)
+                                            .selected_text(current_label)
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.config.monitor.is_none(),
+                                                        t.monitor_follow_cursor,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.config.monitor = None;
+                                                    self.dirty = true;
+                                                }
+                                                for mon in detected {
+                                                    let selected = self
+                                                        .config
+                                                        .monitor
+                                                        .as_deref()
+                                                        .map(|m| m.eq_ignore_ascii_case(mon))
+                                                        .unwrap_or(false);
+                                                    if ui.selectable_label(selected, mon).clicked() {
+                                                        self.config.monitor = Some(mon.clone());
+                                                        self.dirty = true;
+                                                    }
+                                                }
+                                            });
                                     });
                                 });
 
@@ -1015,6 +1039,67 @@ impl eframe::App for SettingsApp {
     }
 }
 
+fn detect_connected_monitors() -> &'static [String] {
+    static MONITORS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    MONITORS.get_or_init(|| {
+    let mut monitors = Vec::new();
+    // 1) Intentar vía kscreen-doctor (KDE Plasma Wayland)
+    if let Ok(out) = std::process::Command::new("kscreen-doctor").arg("-o").output() {
+        if out.status.success() {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            // Quitar códigos ANSI
+            let mut clean = String::with_capacity(raw.len());
+            let mut chars = raw.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\x1b' && chars.peek() == Some(&'[') {
+                    chars.next();
+                    for nc in chars.by_ref() {
+                        if nc.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                } else {
+                    clean.push(c);
+                }
+            }
+            for line in clean.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("Output:") {
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        let name = parts[1].to_string();
+                        if !monitors.contains(&name) {
+                            monitors.push(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 2) Respaldo genérico vía /sys/class/drm
+    if monitors.is_empty() {
+        if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let Some(rest) = fname.split_once('-').map(|(_, r)| r) else {
+                    continue;
+                };
+                if let Ok(status) = std::fs::read_to_string(entry.path().join("status")) {
+                    if status.trim() == "connected" {
+                        let name = rest.to_string();
+                        if !monitors.contains(&name) {
+                            monitors.push(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    monitors.sort();
+    monitors
+    })
+}
+
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -1028,7 +1113,7 @@ fn main() -> eframe::Result<()> {
         "neonpear-dock-settings",
         options,
         Box::new(|cc| {
-            configure_system_font(&cc.egui_ctx);
+            configure_system_font(&cc.egui_ctx, dock_core::DockConfig::load_or_create().language);
             apply_kde_theme(&cc.egui_ctx);
             Ok(Box::new(SettingsApp::new()))
         }),

@@ -213,6 +213,8 @@ struct DockApp {
     data_device: Option<DataDevice>,
     event_tx: calloop::channel::Sender<SystemEvent>,
     active_output: Option<wl_output::WlOutput>,
+    bound_monitor: Option<String>,
+    globals: wayland_client::globals::GlobalList,
     layer_surface: LayerSurface,
     conn: Connection,
     qh: QueueHandle<Self>,
@@ -345,6 +347,99 @@ impl DockApp {
         }
 
         out
+    }
+
+    fn connected_monitor_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .output_state
+            .outputs()
+            .filter_map(|o| self.output_state.info(&o).and_then(|i| i.name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    fn find_output_by_name(&self, preferred: &str) -> Option<wl_output::WlOutput> {
+        let target = preferred.trim();
+        if target.is_empty() {
+            return None;
+        }
+        self.output_state.outputs().find(|o| {
+            self.output_state
+                .info(o)
+                .and_then(|i| i.name)
+                .map(|n| n.eq_ignore_ascii_case(target))
+                .unwrap_or(false)
+        })
+    }
+
+    fn recreate_layer_surface(&mut self, target_output: Option<&wl_output::WlOutput>, bound_name: Option<String>) {
+        tracing::info!(monitor = ?bound_name, "Recreando layer_surface para cambio de monitor");
+        // Liberar renderer antes de destruir la wl_surface anterior
+        self.renderer = None;
+        self.fan_stack = None;
+        let surface = self.compositor_state.create_surface(&self.qh);
+        let layer_surface = self.layer_shell.create_layer_surface(
+            &self.qh,
+            surface,
+            Layer::Overlay,
+            Some(self.config.namespace.clone()),
+            target_output,
+        );
+        let anchor = match self.config.position {
+            dock_core::DockPosition::Bottom => Anchor::BOTTOM,
+            dock_core::DockPosition::Top => Anchor::TOP,
+            dock_core::DockPosition::Left => Anchor::LEFT,
+            dock_core::DockPosition::Right => Anchor::RIGHT,
+        };
+        let (canvas_w, canvas_h) = self.physics.canvas_size(&self.config);
+        let resting_pill_h = (self.config.icon_size + self.config.pill_padding_y * 2.0).round() as i32;
+        layer_surface.set_anchor(anchor);
+        layer_surface.set_size(canvas_w, canvas_h);
+        layer_surface.set_margin(0, 0, 0, 0);
+        if self.config.hiding_enabled() {
+            layer_surface.set_exclusive_zone(-1);
+        } else {
+            layer_surface.set_exclusive_zone(resting_pill_h + self.config.bottom_margin);
+        }
+        layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+
+        self.blur = BlurController::new(
+            self.config.blur_mode,
+            &self.config.namespace,
+            &self.globals,
+            layer_surface.wl_surface(),
+            &self.qh,
+        );
+        self.active_output = target_output.cloned();
+        self.bound_monitor = bound_name;
+        self.layer_surface = layer_surface;
+        self.layer_surface.commit();
+        let _ = self.conn.flush();
+    }
+
+    fn apply_monitor_config(&mut self) {
+        let desired = self
+            .config
+            .monitor
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string);
+        if desired == self.bound_monitor {
+            return;
+        }
+        match desired {
+            Some(name) => {
+                if let Some(out) = self.find_output_by_name(&name) {
+                    self.recreate_layer_surface(Some(&out), Some(name));
+                }
+            }
+            None => {
+                self.recreate_layer_surface(None, None);
+            }
+        }
     }
 
     /// Traduce coordenadas locales del dock a coordenadas lógicas sobre el monitor activo.
@@ -760,6 +855,11 @@ impl DockApp {
                     self.config.folder_sort_orders.insert(path, sort);
                 }
                 let _ = self.config.save();
+            }
+            ContextMenuAction::SetMonitor(monitor) => {
+                self.config.monitor = monitor;
+                let _ = self.config.save();
+                self.apply_monitor_config();
             }
             ContextMenuAction::EjectDrive {
                 block_path,
@@ -1412,6 +1512,12 @@ impl OutputHandler for DockApp {
             })
             .unwrap_or(false);
 
+        if matches_preferred {
+            let pref = self.config.monitor.clone().map(|m| m.trim().to_string());
+            if self.bound_monitor != pref {
+                self.recreate_layer_surface(Some(&output), pref);
+            }
+        }
         if matches_preferred || self.active_output.is_none() {
             self.active_output = Some(output);
             if self.update_max_axis_extent() {
@@ -1700,7 +1806,8 @@ impl PointerHandler for DockApp {
                             }
                         }
                     } else {
-                        let items = dock_core::menu::build_dock_quick_menu(&self.config);
+                        let monitors = self.connected_monitor_names();
+                        let items = dock_core::menu::build_dock_quick_menu_with_monitors(&self.config, &monitors);
                         let anchor_pos = if self.config.position.is_vertical() {
                             event.position.1 as f32
                         } else {
@@ -2674,11 +2781,13 @@ pub fn run_wayland_loop(
         data_device: None,
         event_tx,
         active_output: None,
+        bound_monitor: None,
         layer_surface,
         conn: conn.clone(),
         qh: qh.clone(),
         registry_state: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
+        globals,
         compositor_state,
         seat_state,
         config,
@@ -2763,8 +2872,12 @@ pub fn run_wayland_loop(
                     }
                     SystemEvent::ConfigReloaded(new_config) => {
                         tracing::info!("config.toml recargado en caliente");
+                        let monitor_changed = state.config.monitor != new_config.monitor;
                         state.pinned_apps = state.catalog.resolve_pinned(&new_config.pinned_apps);
                         state.config = new_config;
+                        if monitor_changed {
+                            state.apply_monitor_config();
+                        }
                         let anchor = match state.config.position {
                             dock_core::DockPosition::Bottom => Anchor::BOTTOM,
                             dock_core::DockPosition::Top => Anchor::TOP,

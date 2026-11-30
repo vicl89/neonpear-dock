@@ -2,8 +2,10 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
-## [0.6.0] - En desarrollo
+## [0.6.0] - 2026-11-29
 ### Añadido
+- Soporte **multi-monitor**: selector de monitor específico o modo **Seguir al cursor** en `neonpear-dock-settings` (detección automática vía `kscreen-doctor` con respaldo en `/sys/class/drm`), cambio en caliente recreando la superficie Wayland sin reiniciar el dock y acceso rápido en el menú contextual cuando hay más de un monitor conectado.
+- Optimización de memoria en `neonpear-dock-settings`: carga bajo demanda de fuentes cirílicas y CJK según el idioma activo y caché de detección de monitores (~100 MB menos de RAM privada).
 - Ordenación del contenido de carpetas fijadas (**por nombre**, **por fecha de modificación** o **por tipo**) desde el menú contextual, con persistencia por carpeta y traducción a los 9 idiomas.
 - Navegación por teclado en *popovers* de carpetas: **Backspace** para volver a la carpeta anterior y **Escape** para cerrar.
 - Navegación dentro de subcarpetas en los modos **Cuadrícula (Grid)** y **Lista (List)** con historial de rutas (`nav_stack`) y botón **Atrás** traducido a los 9 idiomas soportados.
