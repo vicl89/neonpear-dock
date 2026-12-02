@@ -38,7 +38,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers},
-        pointer::{PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
+        pointer::{CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
         Capability, SeatHandler, SeatState,
     },
     shell::{
@@ -196,12 +196,20 @@ impl FanStackState {
     }
 }
 
+struct DividerResizeState {
+    start_edge_dist: f32,
+    start_icon_size: f32,
+    start_max_icon_size: f32,
+}
+
 struct DockApp {
     // `renderer` debe declararse primero para liberarse antes que los recursos de Wayland.
     renderer: Option<DockRenderer>,
     blur: BlurController,
     window_tracker: WindowTracker,
-    pointer: Option<wl_pointer::WlPointer>,
+    pointer: Option<ThemedPointer>,
+    current_cursor: Option<CursorIcon>,
+    divider_resize: Option<DividerResizeState>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     modifiers: Modifiers,
     drag_state: Option<DragState>,
@@ -576,6 +584,34 @@ impl DockApp {
                 }
             });
         self.physics.set_max_axis_extent(extent)
+    }
+
+    fn resize_cursor_icon(&self) -> CursorIcon {
+        if self.config.position.is_vertical() {
+            CursorIcon::EwResize
+        } else {
+            CursorIcon::NsResize
+        }
+    }
+
+    fn edge_distance(&self, pos: (f32, f32)) -> f32 {
+        match self.config.position {
+            dock_core::DockPosition::Bottom => self.logical_height as f32 - pos.1,
+            dock_core::DockPosition::Top => pos.1,
+            dock_core::DockPosition::Left => pos.0,
+            dock_core::DockPosition::Right => self.logical_width as f32 - pos.0,
+        }
+    }
+
+    fn set_cursor_icon(&mut self, conn: &Connection, icon: CursorIcon) {
+        if self.current_cursor == Some(icon) {
+            return;
+        }
+        if let Some(ref pointer) = self.pointer {
+            if pointer.set_cursor(conn, icon).is_ok() {
+                self.current_cursor = Some(icon);
+            }
+        }
     }
 
     fn sync_canvas_size(&mut self) -> bool {
@@ -1570,7 +1606,14 @@ impl SeatHandler for DockApp {
             }
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
-            if let Ok(pointer) = self.seat_state.get_pointer(qh, &seat) {
+            let surface = self.compositor_state.create_surface(qh);
+            if let Ok(pointer) = self.seat_state.get_pointer_with_theme(
+                qh,
+                &seat,
+                self.shm.wl_shm(),
+                surface,
+                ThemeSpec::default(),
+            ) {
                 self.pointer = Some(pointer);
             }
         }
@@ -1590,8 +1633,9 @@ impl SeatHandler for DockApp {
     ) {
         if capability == Capability::Pointer {
             if let Some(pointer) = self.pointer.take() {
-                pointer.release();
+                pointer.pointer().release();
             }
+            self.current_cursor = None;
         }
     }
 
@@ -1601,7 +1645,7 @@ impl SeatHandler for DockApp {
 impl PointerHandler for DockApp {
     fn pointer_frame(
         &mut self,
-        _conn: &Connection,
+        conn: &Connection,
         _qh: &QueueHandle<Self>,
         _pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
@@ -1620,7 +1664,37 @@ impl PointerHandler for DockApp {
                         self.physics.set_hidden(false);
                     }
                     let pos = (event.position.0 as f32, event.position.1 as f32);
+                    if matches!(event.kind, PointerEventKind::Enter { .. }) {
+                        self.current_cursor = None;
+                    }
+                    if let Some(ref rs) = self.divider_resize {
+                        let cur_dist = self.edge_distance(pos);
+                        let delta = cur_dist - rs.start_edge_dist;
+                        let new_size = (rs.start_icon_size + delta).clamp(32.0, 96.0);
+                        let ratio = if rs.start_icon_size > 0.0 {
+                            (rs.start_max_icon_size / rs.start_icon_size).max(1.0)
+                        } else {
+                            1.0
+                        };
+                        if (new_size - self.config.icon_size).abs() >= 0.25 {
+                            self.config.icon_size = new_size;
+                            self.config.max_icon_size = (new_size * ratio).clamp(new_size, 128.0);
+                            needs_redraw = true;
+                        }
+                        self.set_cursor_icon(conn, self.resize_cursor_icon());
+                        continue;
+                    }
                     self.physics.set_cursor(Some(pos));
+                    let over_divider = self.fan_stack.is_none()
+                        && !self.physics.is_menu_open()
+                        && self.drag_state.is_none()
+                        && self.physics.divider_at_cursor(&self.config);
+                    let target_cursor = if over_divider {
+                        self.resize_cursor_icon()
+                    } else {
+                        CursorIcon::Default
+                    };
+                    self.set_cursor_icon(conn, target_cursor);
                     if let Some(ref mut fs) = self.fan_stack {
                         let (slot_hit, more_hit, back_hit) = fs.hit_test(pos.0, pos.1);
                         if slot_hit != fs.hovered_slot
@@ -1742,6 +1816,10 @@ impl PointerHandler for DockApp {
                     needs_redraw = true;
                 }
                 PointerEventKind::Leave { .. } => {
+                    if self.divider_resize.is_some() {
+                        continue;
+                    }
+                    self.current_cursor = None;
                     if let Some(drag) = self.drag_state.as_mut() {
                         if drag.active {
                             drag.outside = true;
@@ -1880,6 +1958,30 @@ impl PointerHandler for DockApp {
                             self.physics.close_menu();
                             needs_redraw = true;
                         }
+                    } else if self.physics.divider_at_cursor(&self.config) {
+                        let pos = (event.position.0 as f32, event.position.1 as f32);
+                        let ratio = if self.config.icon_size > 0.0 {
+                            (self.config.max_icon_size / self.config.icon_size).max(1.0)
+                        } else {
+                            1.0
+                        };
+                        let mut max_cfg = self.config.clone();
+                        max_cfg.icon_size = 96.0;
+                        max_cfg.max_icon_size = (96.0 * ratio).clamp(96.0, 128.0);
+                        let cur_size = self.physics.canvas_size(&self.config);
+                        let max_size = self.physics.canvas_size(&max_cfg);
+                        let pin_size = (cur_size.0.max(max_size.0), cur_size.1.max(max_size.1));
+                        self.divider_resize = Some(DividerResizeState {
+                            start_edge_dist: self.edge_distance(pos),
+                            start_icon_size: self.config.icon_size,
+                            start_max_icon_size: self.config.max_icon_size,
+                        });
+                        self.physics.set_pinned_canvas_size(Some(pin_size));
+                        self.physics.set_cursor(None);
+                        self.sync_canvas_size();
+                        self.drag_state = None;
+                        self.set_cursor_icon(conn, self.resize_cursor_icon());
+                        needs_redraw = true;
                     } else {
                         if let Some(idx) = self.physics.icon_at_cursor(&self.config) {
                             let pinned_offset = usize::from(self.config.show_launchpad);
@@ -1918,6 +2020,44 @@ impl PointerHandler for DockApp {
                     }
                 }
                 PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    if self.divider_resize.take().is_some() {
+                        self.config.icon_size = self.config.icon_size.round().clamp(32.0, 96.0);
+                        self.config.max_icon_size = self
+                            .config
+                            .max_icon_size
+                            .round()
+                            .clamp(self.config.icon_size, 128.0);
+                        self.physics.set_pinned_canvas_size(None);
+                        self.sync_canvas_size();
+                        if !self.config.hiding_enabled() {
+                            let resting_pill_h =
+                                (self.config.icon_size + self.config.pill_padding_y * 2.0)
+                                    .round() as i32;
+                            self.layer_surface
+                                .set_exclusive_zone(resting_pill_h + self.config.bottom_margin);
+                            self.layer_surface.commit();
+                        }
+                        let icon_px = self.max_icon_phys_px();
+                        if let Some(renderer) = &mut self.renderer {
+                            renderer.sync_icons(&self.entries, icon_px);
+                        }
+                        self.config.save();
+                        tracing::info!(
+                            icon_size = self.config.icon_size,
+                            max_icon_size = self.config.max_icon_size,
+                            "Tamaño del dock actualizado desde el separador"
+                        );
+                        let pos = (event.position.0 as f32, event.position.1 as f32);
+                        self.physics.set_cursor(Some(pos));
+                        let icon = if self.physics.divider_at_cursor(&self.config) {
+                            self.resize_cursor_icon()
+                        } else {
+                            CursorIcon::Default
+                        };
+                        self.set_cursor_icon(conn, icon);
+                        needs_redraw = true;
+                        continue;
+                    }
                     if self.physics.is_menu_open() {
                         let pressed = self.menu_pressed_item.take();
                         let released = self.physics.menu_hit_test(&self.config);
@@ -2770,6 +2910,8 @@ pub fn run_wayland_loop(
         blur,
         window_tracker,
         pointer: None,
+        current_cursor: None,
+        divider_resize: None,
         keyboard: None,
         modifiers: Modifiers::default(),
         drag_state: None,

@@ -159,6 +159,7 @@ pub struct DockPhysics {
     tooltip_has_pos: bool,
     menu: Option<MenuState>,
     max_axis_extent: Option<f32>,
+    pinned_canvas_size: Option<(u32, u32)>,
     dragged_out_key: Option<String>,
 }
 
@@ -200,6 +201,7 @@ impl DockPhysics {
             tooltip_has_pos: false,
             menu: None,
             max_axis_extent: None,
+            pinned_canvas_size: None,
             dragged_out_key: None,
         }
     }
@@ -555,6 +557,30 @@ impl DockPhysics {
         })
     }
 
+    /// Devuelve `true` si el cursor está sobre algún separador del dock.
+    pub fn divider_at_cursor(&self, config: &DockConfig) -> bool {
+        let _eff_cfg = self.effective_config(config);
+        let config = _eff_cfg.as_ref();
+        if self.hidden || self.hide_progress > 0.35 {
+            return false;
+        }
+        let Some((cx, cy)) = self.cursor else {
+            return false;
+        };
+        let layout = self.compute_frame(config);
+        let (pad_x, pad_y) = if config.position.is_vertical() {
+            (4.0, 6.0)
+        } else {
+            (6.0, 4.0)
+        };
+        layout.dividers.iter().any(|d| {
+            cx >= d.x - pad_x
+                && cx <= d.x + d.width + pad_x
+                && cy >= d.y - pad_y
+                && cy <= d.y + d.height + pad_y
+        })
+    }
+
     /// Controla si el dock debe deslizarse fuera de pantalla (cuando `auto_hide` está activo).
     /// Devuelve `true` si cambió el estado objetivo.
     pub fn set_hidden(&mut self, hidden: bool) -> bool {
@@ -679,7 +705,16 @@ impl DockPhysics {
 
     /// Calcula el tamaño lógico del lienzo Wayland reservando margen para ampliación,
     /// rebote, tooltips, menú contextual activo y el margen inferior integrado.
+    /// Fija temporalmente el tamaño del lienzo (por ejemplo durante el arrastre
+    /// del separador) para evitar recrear el swapchain de wgpu en cada frame.
+    pub fn set_pinned_canvas_size(&mut self, size: Option<(u32, u32)>) {
+        self.pinned_canvas_size = size;
+    }
+
     pub fn canvas_size(&self, config: &DockConfig) -> (u32, u32) {
+        if let Some(size) = self.pinned_canvas_size {
+            return size;
+        }
         let _eff_cfg = self.effective_config(config);
         let config = _eff_cfg.as_ref();
         let n = self.items.len();
