@@ -248,6 +248,7 @@ struct DockApp {
     preview_hover_idx: Option<usize>,
     preview_open_deadline: Option<Instant>,
     preview_close_deadline: Option<Instant>,
+    peeked_uuid: Option<String>,
     data_device_manager: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
     event_tx: calloop::channel::Sender<SystemEvent>,
@@ -424,12 +425,13 @@ impl DockApp {
         self.preview_hover_idx = None;
         self.preview_open_deadline = None;
         self.preview_close_deadline = None;
+        self.set_window_peek(None);
         let surface = self.compositor_state.create_surface(&self.qh);
         let layer_surface = self.layer_shell.create_layer_surface(
             &self.qh,
             surface,
             Layer::Overlay,
-            Some(self.config.namespace.clone()),
+            Some("dock"),
             target_output,
         );
         let anchor = match self.config.position {
@@ -1034,7 +1036,17 @@ impl DockApp {
         }
     }
 
+    fn set_window_peek(&mut self, uuid: Option<String>) {
+        if self.peeked_uuid != uuid {
+            self.peeked_uuid = uuid.clone();
+            screenshot::highlight_windows(uuid.into_iter().collect());
+        }
+    }
+
     fn open_window_preview_for(&mut self, idx: usize) -> bool {
+        if !self.config.show_window_previews {
+            return false;
+        }
         let Some(entry) = self.entries.get(idx) else {
             return false;
         };
@@ -1075,6 +1087,7 @@ impl DockApp {
         self.preview_open_deadline = None;
         self.preview_close_deadline = None;
         self.preview_hover_idx = None;
+        self.set_window_peek(None);
         self.window_preview.take().is_some()
     }
 
@@ -1136,6 +1149,7 @@ impl DockApp {
         if let Some(deadline) = self.preview_close_deadline {
             if now >= deadline {
                 self.preview_close_deadline = None;
+                self.set_window_peek(None);
                 if self.window_preview.take().is_some() {
                     if self.config.hiding_enabled()
                         && !self.physics.is_cursor_inside()
@@ -1671,7 +1685,10 @@ impl DockApp {
             }
 
             if let Some(ref mut wp) = self.window_preview {
-                if self.physics.is_menu_open() || self.fan_stack.is_some() {
+                if !self.config.show_window_previews
+                    || self.physics.is_menu_open()
+                    || self.fan_stack.is_some()
+                {
                     self.window_preview = None;
                     renderer.clear_window_preview();
                 } else if let Some(slot) = layout.icons.get(wp.entry_idx) {
@@ -2008,6 +2025,7 @@ impl PointerHandler for DockApp {
                         && self.physics.divider_at_cursor(&self.config);
                     let mut over_preview = false;
                     let mut over_preview_interactive = false;
+                    let mut target_peek: Option<String> = None;
                     if let Some(ref mut wp) = self.window_preview {
                         if let Some(ref pl) = wp.layout {
                             if pl.contains(pos.0, pos.1) {
@@ -2025,6 +2043,10 @@ impl PointerHandler for DockApp {
                                     }
                                     None => (None, None),
                                 };
+                                target_peek = new_card
+                                    .and_then(|i| wp.windows.get(i))
+                                    .map(|w| w.uuid.clone())
+                                    .filter(|u| !u.is_empty());
                                 if wp.hovered_card != new_card || wp.hovered_close != new_close {
                                     wp.hovered_card = new_card;
                                     wp.hovered_close = new_close;
@@ -2037,8 +2059,10 @@ impl PointerHandler for DockApp {
                             }
                         }
                     }
+                    self.set_window_peek(target_peek);
 
                     if !over_preview
+                        && self.config.show_window_previews
                         && self.fan_stack.is_none()
                         && !self.physics.is_menu_open()
                         && self.drag_state.is_none()
@@ -2236,6 +2260,7 @@ impl PointerHandler for DockApp {
                     }
                     self.preview_hover_idx = None;
                     self.preview_open_deadline = None;
+                    self.set_window_peek(None);
                     if self.window_preview.is_some() {
                         self.preview_close_deadline = Some(
                             Instant::now() + Duration::from_millis(PREVIEW_CLOSE_GRACE_MS),
@@ -2373,6 +2398,7 @@ impl PointerHandler for DockApp {
                             dock_core::preview::PreviewHit::Close(card_idx) => {
                                 if let Some(card) = cards.get(card_idx) {
                                     self.window_tracker.close_window_by_order(card.window_id);
+                                    self.set_window_peek(None);
                                     if let Some(ref mut wp) = self.window_preview {
                                         wp.windows.retain(|w| w.id != card.window_id);
                                         wp.hovered_card = None;
@@ -3344,7 +3370,7 @@ pub fn run_wayland_loop(
         &qh,
         surface,
         Layer::Overlay,
-        Some(config.namespace.clone()),
+        Some("dock"),
         None,
     );
 
@@ -3401,6 +3427,7 @@ pub fn run_wayland_loop(
         preview_hover_idx: None,
         preview_open_deadline: None,
         preview_close_deadline: None,
+        peeked_uuid: None,
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
         event_tx,

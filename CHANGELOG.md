@@ -2,6 +2,17 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [0.7.0] - 2026-12-09
+### Añadido
+- **Vista previa de ventanas al pasar el cursor**: tarjetas interactivas con miniaturas en tiempo real vía `org.kde.KWin.ScreenShot2` (autorizado mediante `X-KDE-DBUS-Restricted-Interfaces` en el archivo `.desktop`), indicador de estado, clic para enfocar/restaurar y botón de cierre (`×`).
+- **Efecto *Aero Peek* nativo**: al posar el cursor sobre una miniatura, KWin resalta temporalmente la ventana a tamaño completo mediante `org.kde.KWin.HighlightWindow` manteniendo el dock siempre visible (`layer_surface` con *scope* `"dock"`).
+- Interruptor **Mostrar vistas previas de ventanas** en `neonpear-dock-settings` traducido a los 9 idiomas soportados.
+- **Redimensionado estilo macOS**: arrastrar la barra separadora del dock con cursor de redimensionado ajusta el tamaño de los iconos en vivo.
+
+### Corregido y mejorado
+- Optimización de memoria en la captura de miniaturas mediante hilo trabajador y lector de *pipe* persistentes con `malloc_trim(0)` y reutilización de textura `wgpu`, manteniendo el consumo de RAM estable tras múltiples *hovers*.
+- Corregido el modo multi-monitor **Seguir al cursor** en KDE Plasma 6 / Wayland.
+
 ## [0.6.0] - 2026-11-29
 ### Añadido
 - Soporte **multi-monitor**: selector de monitor específico o modo **Seguir al cursor** en `neonpear-dock-settings` (detección automática vía `kscreen-doctor` con respaldo en `/sys/class/drm`), cambio en caliente recreando la superficie Wayland sin reiniciar el dock y acceso rápido en el menú contextual cuando hay más de un monitor conectado.

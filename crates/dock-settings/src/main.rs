@@ -823,6 +823,10 @@ impl eframe::App for SettingsApp {
                                         ),
                                         (&mut self.config.dim_minimized, t.dim_minimized),
                                         (&mut self.config.show_tooltips, t.show_tooltips),
+                                        (
+                                            &mut self.config.show_window_previews,
+                                            t.show_window_previews,
+                                        ),
                                     ] {
                                         if ui.checkbox(val, text).changed() {
                                             self.dirty = true;

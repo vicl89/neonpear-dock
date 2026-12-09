@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        0.6.0
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,12 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Wed Dec 09 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.7.0-1
+- Window previews on hover with live KWin ScreenShot2 thumbnails and close button
+- Native KWin Aero Peek (HighlightWindow) on preview hover keeping the dock visible
+- Window previews toggle in neonpear-dock-settings (9 languages)
+- macOS-style dock resizing via separator drag and multi-monitor follow-cursor fix
+
 * Sun Nov 29 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.6.0-1
 - Folder sorting (Name, Date Modified, Type) and Backspace/Escape navigation
 - Multi-monitor support (specific monitor or follow-cursor) with hot surface recreation

@@ -456,6 +456,7 @@ impl WindowTracker {
         }
     }
 
+
     /// Envía SIGKILL a todos los procesos asociados a las ventanas abiertas de `app`.
     pub fn force_quit_app(&self, app: &DesktopApp) {
         let mut pids: Vec<u32> = self

@@ -15,6 +15,11 @@ struct ThumbnailJob {
     tx: calloop::channel::Sender<SystemEvent>,
 }
 
+enum WorkerCommand {
+    Capture(ThumbnailJob),
+    Highlight(Vec<String>),
+}
+
 struct PipeReadMeta {
     width: u32,
     height: u32,
@@ -30,7 +35,7 @@ struct PipeReaderHandle {
     res_rx: mpsc::Receiver<Option<PreviewThumbnail>>,
 }
 
-static WORKER_TX: OnceLock<mpsc::Sender<ThumbnailJob>> = OnceLock::new();
+static WORKER_TX: OnceLock<mpsc::Sender<WorkerCommand>> = OnceLock::new();
 
 #[cfg(target_env = "gnu")]
 fn trim_heap() {
@@ -91,9 +96,9 @@ fn spawn_pipe_reader() -> PipeReaderHandle {
     }
 }
 
-fn worker_sender() -> &'static mpsc::Sender<ThumbnailJob> {
+fn worker_sender() -> &'static mpsc::Sender<WorkerCommand> {
     WORKER_TX.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<ThumbnailJob>();
+        let (tx, rx) = mpsc::channel::<WorkerCommand>();
         let _ = std::thread::Builder::new()
             .name("neonpear-thumbs".into())
             .spawn(move || worker_loop(rx));
@@ -101,20 +106,46 @@ fn worker_sender() -> &'static mpsc::Sender<ThumbnailJob> {
     })
 }
 
-fn worker_loop(rx: mpsc::Receiver<ThumbnailJob>) {
+fn send_highlight(conn: &zbus::blocking::Connection, uuids: &[String]) -> bool {
+    let refs: Vec<&str> = uuids.iter().map(String::as_str).collect();
+    if let Err(e) = conn.call_method(
+        Some("org.kde.KWin"),
+        "/org/kde/KWin/HighlightWindow",
+        Some("org.kde.KWin.HighlightWindow"),
+        "highlightWindows",
+        &(refs,),
+    ) {
+        tracing::debug!(error = %e, "KWin HighlightWindow no respondió");
+        return false;
+    }
+    true
+}
+
+fn worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
     let mut conn: Option<zbus::blocking::Connection> = None;
     let pipe_reader = spawn_pipe_reader();
 
-    while let Ok(mut job) = rx.recv() {
-        while let Ok(newer) = rx.try_recv() {
-            job = newer;
+    while let Ok(first) = rx.recv() {
+        let mut latest_capture: Option<ThumbnailJob> = None;
+        let mut latest_highlight: Option<Vec<String>> = None;
+
+        match first {
+            WorkerCommand::Capture(j) => latest_capture = Some(j),
+            WorkerCommand::Highlight(u) => latest_highlight = Some(u),
+        }
+
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                WorkerCommand::Capture(j) => latest_capture = Some(j),
+                WorkerCommand::Highlight(u) => latest_highlight = Some(u),
+            }
         }
 
         if conn.is_none() {
             match zbus::blocking::Connection::session() {
                 Ok(c) => conn = Some(c),
                 Err(e) => {
-                    tracing::warn!("No se pudo abrir sesión D-Bus para ScreenShot2: {e}");
+                    tracing::warn!("No se pudo abrir sesión D-Bus para KWin: {e}");
                     continue;
                 }
             }
@@ -125,41 +156,50 @@ fn worker_loop(rx: mpsc::Receiver<ThumbnailJob>) {
         };
 
         let mut dbus_failed = false;
-        for (window_id, uuid) in job.targets {
-            if uuid.is_empty() {
-                continue;
+
+        if let Some(uuids) = latest_highlight {
+            if !send_highlight(c, &uuids) {
+                dbus_failed = true;
             }
-            match capture_window(c, &pipe_reader, &uuid, job.max_w, job.max_h) {
-                Ok(thumbnail) => {
-                    if job
-                        .tx
-                        .send(SystemEvent::WindowThumbnailReady {
+        }
+
+        if let Some(job) = latest_capture {
+            for (window_id, uuid) in job.targets {
+                if uuid.is_empty() {
+                    continue;
+                }
+                match capture_window(c, &pipe_reader, &uuid, job.max_w, job.max_h) {
+                    Ok(thumbnail) => {
+                        if job
+                            .tx
+                            .send(SystemEvent::WindowThumbnailReady {
+                                window_id,
+                                thumbnail,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!(
                             window_id,
-                            thumbnail,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!(
-                        window_id,
-                        uuid = %uuid,
-                        error = %e,
-                        "KWin ScreenShot2 no devolvió miniatura para la ventana"
-                    );
-                    if e.contains("D-Bus") {
-                        dbus_failed = true;
+                            uuid = %uuid,
+                            error = %e,
+                            "KWin ScreenShot2 no devolvió miniatura para la ventana"
+                        );
+                        if e.contains("D-Bus") {
+                            dbus_failed = true;
+                        }
                     }
                 }
             }
+            trim_heap();
         }
 
         if dbus_failed {
             conn = None;
         }
-        trim_heap();
     }
 }
 
@@ -173,12 +213,18 @@ pub fn request_window_thumbnails(
     if targets.is_empty() {
         return;
     }
-    let _ = worker_sender().send(ThumbnailJob {
+    let _ = worker_sender().send(WorkerCommand::Capture(ThumbnailJob {
         targets,
         max_w,
         max_h,
         tx,
-    });
+    }));
+}
+
+/// Activa o desactiva el resaltado temporal de ventana (Window Peek) en KWin.
+pub fn highlight_windows(uuids: Vec<String>) {
+    tracing::debug!(?uuids, "Enviando HighlightWindow a KWin");
+    let _ = worker_sender().send(WorkerCommand::Highlight(uuids));
 }
 
 fn extract_u32(map: &HashMap<String, OwnedValue>, key: &str) -> Option<u32> {

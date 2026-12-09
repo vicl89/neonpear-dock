@@ -51,6 +51,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.7.0" date="2026-12-09">
+      <description>
+        <ul>
+          <li>Window previews on hover with live KWin ScreenShot2 thumbnails, status indicators, and close buttons.</li>
+          <li>Native KWin Aero Peek (HighlightWindow) when hovering preview cards while keeping the dock visible.</li>
+          <li>Added a window previews toggle in neonpear-dock-settings across all 9 supported languages.</li>
+          <li>Added macOS-style dock resizing by dragging the separator bar and fixed multi-monitor follow-cursor mode on KDE Plasma 6 / Wayland.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-11-29">
       <description>
         <ul>

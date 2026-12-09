@@ -89,6 +89,7 @@ pub struct DockConfig {
     pub bounce_on_attention: bool,
     pub dim_minimized: bool,
     pub show_tooltips: bool,
+    pub show_window_previews: bool,
     pub hide_mode: HideMode,
     /// Opción heredada para compatibilidad con configuraciones previas.
     pub auto_hide: bool,
@@ -134,6 +135,7 @@ impl Default for DockConfig {
             bounce_on_attention: true,
             dim_minimized: true,
             show_tooltips: true,
+            show_window_previews: true,
             hide_mode: HideMode::DodgeWindows,
             auto_hide: false,
             auto_hide_delay_ms: 450,

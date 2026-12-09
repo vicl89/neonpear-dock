@@ -13,7 +13,10 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Carpetas / Stacks** | Navegación dentro de subcarpetas (clic en `▸` en modo Lista/Grid) + botón "Atrás" | Alta / Media | `v0.6` | ✅ Completado |
 | **Carpetas / Stacks** | Ordenar contenido (por nombre, fecha de modificación o tipo) desde clic derecho | Media / Baja | `v0.6` | ✅ Completado |
 | **Multi-monitor** | Selector de monitor específico o modo "seguir al cursor" en configuraciones multi-pantalla | Alta / Media | `v0.6` | ✅ Completado |
-| **Ventanas y Flujo** | Vista previa de ventanas al pasar el cursor (miniaturas o lista de ventanas abiertas) | Alta / Alta | `v0.7` | ⏳ Pendiente |
+| **Ventanas y Flujo** | Vista previa de ventanas al pasar el cursor con miniaturas reales (`KWin ScreenShot2`), tarjetas interactivas, botón cerrar e interruptor en ajustes | Alta / Alta | `v0.7` | ✅ Completado |
+| **Ventanas y Flujo** | Efecto *Aero Peek* al pasar el cursor sobre una miniatura (resaltado temporal de ventana vía `KWin HighlightWindow` manteniendo el dock visible) | Media / Media | `v0.7` | ✅ Completado |
+| **Interacción (macOS)** | Redimensionar el dock arrastrando la barra separadora (con cursor de redimensionado) | Media / Baja | `v0.7` | ✅ Completado |
+| **Multi-monitor (Fix)** | Corregir el modo "Seguir al cursor" en KDE Plasma 6 / Wayland | Alta / Media | `v0.7` | ✅ Completado |
 
 ## Fuera de alcance (Descartado)
 
