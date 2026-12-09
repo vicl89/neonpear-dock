@@ -26,6 +26,9 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Memoria y GPU** | Perfilado de sesiones largas (ciclos de Stacks, vistas previas, cambios de tema y monitor) para garantizar RAM plana y cero fugas de texturas `wgpu` | Alta / Baja | `v0.9` | ⏳ Pendiente |
 | **Configuración** | Congelar el esquema de `config.toml` para `v1.0.0`, limpiar campos heredados manteniendo retrocompatibilidad y sumar pruebas automatizadas de migración | Media / Baja | `v0.9` | ⏳ Pendiente |
 | **Empaquetado y CI** | Validación automática en CI (`appstreamcli validate` y `desktop-file-validate`), revisión de los 9 idiomas en `dock-settings` y actualización de capturas/GIFs en `README.md` | Media / Baja | `v0.9` | ⏳ Pendiente |
+| **Modularización** | Dividir los 4 archivos más extensos (`dock-wayland/src/lib.rs`, `dock-core/src/physics.rs`, `dock-render/src/stack.rs` y `dock-settings/src/main.rs`) en submódulos cohesivos sin cambiar comportamiento | Alta / Media | `v1.0` | ⏳ Pendiente |
+| **Auditoría de código** | Eliminar `unwrap()` y `expect()` evitables en rutas críticas (IPC, D-Bus, Wayland, `.desktop`) y aplicar revisión selectiva con `clippy::pedantic` | Alta / Baja | `v1.0` | ⏳ Pendiente |
+| **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` (migración de `config.toml`, ordenación e i18n) | Media / Baja | `v1.0` | ⏳ Pendiente |
 
 ## Fuera de alcance (Descartado)
 
