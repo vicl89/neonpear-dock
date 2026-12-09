@@ -21,6 +21,11 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Ventanas y Flujo** | Interruptor independiente para el efecto *Aero Peek* (`HighlightWindow`) en `dock-settings` (traducido a los 9 idiomas) | Media / Baja | `v0.8` | ⏳ Pendiente |
 | **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por escritorio virtual actual (`org_kde_plasma_window_management`) | Media / Media | `v0.8` | ⏳ Pendiente |
 | **Carpetas / Stacks** | Navegación por teclado con flechas y `Enter` en modos Cuadrícula y Lista (paridad con macOS) | Baja / Baja | `v0.8` | ⏳ Pendiente |
+| **Resiliencia Wayland** | Manejo robusto de suspensión/reanudación, reconexión tras reinicio de `kwin_wayland` y conexión/desconexión en caliente de monitores sin superficies huérfanas | Alta / Media | `v0.9` | ⏳ Pendiente |
+| **HiDPI / Escalado** | Auditoría y ajuste de nitidez (iconos, texto, bordes y *popovers*) con escalado fraccionario (`125%`, `150%`, `175%`) y configuraciones multi-monitor con escalas mixtas | Alta / Media | `v0.9` | ⏳ Pendiente |
+| **Memoria y GPU** | Perfilado de sesiones largas (ciclos de Stacks, vistas previas, cambios de tema y monitor) para garantizar RAM plana y cero fugas de texturas `wgpu` | Alta / Baja | `v0.9` | ⏳ Pendiente |
+| **Configuración** | Congelar el esquema de `config.toml` para `v1.0.0`, limpiar campos heredados manteniendo retrocompatibilidad y sumar pruebas automatizadas de migración | Media / Baja | `v0.9` | ⏳ Pendiente |
+| **Empaquetado y CI** | Validación automática en CI (`appstreamcli validate` y `desktop-file-validate`), revisión de los 9 idiomas en `dock-settings` y actualización de capturas/GIFs en `README.md` | Media / Baja | `v0.9` | ⏳ Pendiente |
 
 ## Fuera de alcance (Descartado)
 
