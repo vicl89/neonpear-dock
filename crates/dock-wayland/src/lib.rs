@@ -10,7 +10,7 @@ use wayland_client::protocol::{
 mod blur;
 mod drag_ghost;
 
-use smithay_client_toolkit::{delegate_shm, shm::{Shm, ShmHandler}};
+use smithay_client_toolkit::{delegate_shm, shm::{slot::{Buffer, SlotPool}, Shm, ShmHandler}};
 mod windows;
 
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,7 @@ use smithay_client_toolkit::{
 use wayland_client::{
     delegate_noop,
     globals::registry_queue_init,
-    protocol::{wl_output, wl_keyboard, wl_pointer, wl_seat, wl_surface},
+    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
     Connection, Dispatch, Proxy, QueueHandle,
 };
 use wayland_protocols::ext::background_effect::v1::client::{
@@ -196,6 +196,13 @@ impl FanStackState {
     }
 }
 
+struct EdgeTrigger {
+    output: wl_output::WlOutput,
+    layer_surface: LayerSurface,
+    _pool: Option<SlotPool>,
+    _buffer: Option<Buffer>,
+}
+
 struct DividerResizeState {
     start_edge_dist: f32,
     start_icon_size: f32,
@@ -222,6 +229,8 @@ struct DockApp {
     event_tx: calloop::channel::Sender<SystemEvent>,
     active_output: Option<wl_output::WlOutput>,
     bound_monitor: Option<String>,
+    edge_triggers: Vec<EdgeTrigger>,
+    edge_triggers_position: dock_core::DockPosition,
     globals: wayland_client::globals::GlobalList,
     layer_surface: LayerSurface,
     conn: Connection,
@@ -427,6 +436,79 @@ impl DockApp {
         let _ = self.conn.flush();
     }
 
+    fn is_follow_cursor_mode(&self) -> bool {
+        self.config
+            .monitor
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    }
+
+    fn sync_edge_triggers(&mut self) {
+        if !self.is_follow_cursor_mode() {
+            self.edge_triggers.clear();
+            return;
+        }
+
+        let outputs: Vec<wl_output::WlOutput> = self.output_state.outputs().collect();
+        if outputs.len() <= 1 {
+            self.edge_triggers.clear();
+            return;
+        }
+
+        if self.edge_triggers_position != self.config.position {
+            self.edge_triggers.clear();
+            self.edge_triggers_position = self.config.position;
+        }
+
+        let active = self.active_output.as_ref();
+        self.edge_triggers.retain(|t| {
+            outputs.iter().any(|o| o == &t.output) && active != Some(&t.output)
+        });
+
+        let (anchor, size) = match self.config.position {
+            dock_core::DockPosition::Bottom => {
+                (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (0, 2))
+            }
+            dock_core::DockPosition::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, (0, 2)),
+            dock_core::DockPosition::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (2, 0)),
+            dock_core::DockPosition::Right => {
+                (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (2, 0))
+            }
+        };
+
+        for output in outputs {
+            if active == Some(&output)
+                || self.edge_triggers.iter().any(|t| t.output == output)
+            {
+                continue;
+            }
+            let surface = self.compositor_state.create_surface(&self.qh);
+            let layer_surface = self.layer_shell.create_layer_surface(
+                &self.qh,
+                surface,
+                Layer::Overlay,
+                Some("neonpear-edge-trigger"),
+                Some(&output),
+            );
+            layer_surface.set_anchor(anchor);
+            layer_surface.set_size(size.0, size.1);
+            layer_surface.set_margin(0, 0, 0, 0);
+            layer_surface.set_exclusive_zone(-1);
+            layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer_surface.commit();
+
+            self.edge_triggers.push(EdgeTrigger {
+                output,
+                layer_surface,
+                _pool: None,
+                _buffer: None,
+            });
+        }
+        let _ = self.conn.flush();
+    }
+
     fn apply_monitor_config(&mut self) {
         let desired = self
             .config
@@ -436,6 +518,7 @@ impl DockApp {
             .filter(|m| !m.is_empty())
             .map(str::to_string);
         if desired == self.bound_monitor {
+            self.sync_edge_triggers();
             return;
         }
         match desired {
@@ -445,9 +528,11 @@ impl DockApp {
                 }
             }
             None => {
-                self.recreate_layer_surface(None, None);
+                let current = self.active_output.clone();
+                self.recreate_layer_surface(current.as_ref(), None);
             }
         }
+        self.sync_edge_triggers();
     }
 
     /// Traduce coordenadas locales del dock a coordenadas lógicas sobre el monitor activo.
@@ -1561,6 +1646,7 @@ impl OutputHandler for DockApp {
                 self.request_redraw();
             }
         }
+        self.sync_edge_triggers();
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         let extent_changed = self.update_max_axis_extent();
@@ -1576,6 +1662,7 @@ impl OutputHandler for DockApp {
         if self.active_output.as_ref() == Some(&output) {
             self.active_output = None;
         }
+        self.sync_edge_triggers();
     }
 }
 
@@ -1653,6 +1740,27 @@ impl PointerHandler for DockApp {
         let mut needs_redraw = false;
 
         for event in events {
+            if let Some(target_output) = self
+                .edge_triggers
+                .iter()
+                .find(|t| t.layer_surface.wl_surface() == &event.surface)
+                .map(|t| t.output.clone())
+            {
+                if matches!(event.kind, PointerEventKind::Enter { .. })
+                    && self.is_follow_cursor_mode()
+                    && self.active_output.as_ref() != Some(&target_output)
+                {
+                    tracing::info!("Cursor detectado en otro monitor; moviendo dock");
+                    self.hide_deadline = None;
+                    if self.config.hiding_enabled() {
+                        self.physics.set_hidden(false);
+                    }
+                    self.recreate_layer_surface(Some(&target_output), None);
+                    self.sync_edge_triggers();
+                    needs_redraw = true;
+                }
+                continue;
+            }
             if &event.surface != self.layer_surface.wl_surface() {
                 continue;
             }
@@ -2313,6 +2421,11 @@ impl LayerShellHandler for DockApp {
             self.drag_ghost = None;
             return;
         }
+        if self.edge_triggers.iter().any(|t| t.layer_surface.wl_surface() == layer.wl_surface()) {
+            self.edge_triggers
+                .retain(|t| t.layer_surface.wl_surface() != layer.wl_surface());
+            return;
+        }
         self.exit = true;
     }
 
@@ -2327,6 +2440,30 @@ impl LayerShellHandler for DockApp {
         if self.drag_ghost.as_ref().is_some_and(|g| g.is_surface(layer.wl_surface())) {
             if let Some(ref mut ghost) = self.drag_ghost {
                 ghost.on_configure(qh);
+            }
+            return;
+        }
+        if let Some(trigger) = self
+            .edge_triggers
+            .iter_mut()
+            .find(|t| t.layer_surface.wl_surface() == layer.wl_surface())
+        {
+            let w = configure.new_size.0.max(1);
+            let h = configure.new_size.1.max(1);
+            let stride = (w * 4) as i32;
+            let byte_len = (w * h * 4) as usize;
+            if let Ok(mut pool) = SlotPool::new(byte_len, &self.shm) {
+                if let Ok((buffer, canvas)) =
+                    pool.create_buffer(w as i32, h as i32, stride, wl_shm::Format::Argb8888)
+                {
+                    canvas.fill(0);
+                    let surface = trigger.layer_surface.wl_surface();
+                    surface.attach(Some(buffer.wl_buffer()), 0, 0);
+                    surface.damage_buffer(0, 0, w as i32, h as i32);
+                    surface.commit();
+                    trigger._buffer = Some(buffer);
+                    trigger._pool = Some(pool);
+                }
             }
             return;
         }
@@ -2924,6 +3061,8 @@ pub fn run_wayland_loop(
         event_tx,
         active_output: None,
         bound_monitor: None,
+        edge_triggers: Vec::new(),
+        edge_triggers_position: config.position,
         layer_surface,
         conn: conn.clone(),
         qh: qh.clone(),
@@ -3030,6 +3169,7 @@ pub fn run_wayland_loop(
                         state.sync_dock_state();
                         state.sync_canvas_size();
                         state.layer_surface.commit();
+                        state.sync_edge_triggers();
                         state.request_redraw();
                         let _ = state.conn.flush();
                     }
