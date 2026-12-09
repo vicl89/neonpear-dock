@@ -3,6 +3,7 @@ mod dividers;
 mod badges;
 mod dots;
 mod menu;
+mod preview;
 mod tooltip;
 pub mod stack;
 
@@ -86,6 +87,7 @@ pub struct DockRenderer {
     swash_cache: cosmic_text::SwashCache,
     tooltip_pipeline: tooltip::TooltipPipeline,
     menu_pipeline: menu::MenuPipeline,
+    preview_pipeline: preview::PreviewPipeline,
     stack_pipeline: stack::FanStackPipeline,
     fan_stack_opacity: f32,
     badge_pipeline: badges::BadgePipeline,
@@ -538,6 +540,7 @@ impl DockRenderer {
         let divider_pipeline = dividers::DividerPipeline::new(&device, format);
         let tooltip_pipeline = tooltip::TooltipPipeline::new(&device, format);
         let menu_pipeline = menu::MenuPipeline::new(&device, format);
+        let preview_pipeline = preview::PreviewPipeline::new(&device, format);
         let stack_pipeline = stack::FanStackPipeline::new(&device, format);
         let badge_pipeline = badges::BadgePipeline::new(&device, format);
 
@@ -560,6 +563,7 @@ impl DockRenderer {
             swash_cache: cosmic_text::SwashCache::new(),
             tooltip_pipeline,
             menu_pipeline,
+            preview_pipeline,
             stack_pipeline,
             fan_stack_opacity: 0.0,
             badge_pipeline,
@@ -811,6 +815,33 @@ impl DockRenderer {
         self.stack_pipeline.clear();
     }
 
+    pub fn set_window_preview(
+        &mut self,
+        layout: &dock_core::preview::PreviewLayout,
+        thumbnails: &HashMap<u64, dock_core::preview::PreviewThumbnail>,
+        hovered_card: Option<usize>,
+        hovered_close: Option<usize>,
+        is_dark: bool,
+    ) {
+        let res = [self.config.width as f32, self.config.height as f32];
+        self.preview_pipeline.update(
+            &self.device,
+            &self.queue,
+            res,
+            self.scale_factor,
+            is_dark,
+            layout,
+            thumbnails,
+            (hovered_card, hovered_close),
+            &mut self.font_system,
+            &mut self.swash_cache,
+        );
+    }
+
+    pub fn clear_window_preview(&mut self) {
+        self.preview_pipeline.clear();
+    }
+
     pub fn render(&mut self,
         layout: &FrameLayout,
         logical_corner_radius: f32,
@@ -929,6 +960,9 @@ impl DockRenderer {
 
             // 4. Tooltip flotante
             self.tooltip_pipeline.draw(&mut pass, tooltip_visible);
+
+            // 4.5 Vista previa de ventanas
+            self.preview_pipeline.draw(&mut pass);
 
             // 5. Menú contextual
             self.menu_pipeline.draw(&mut pass, menu_visible);

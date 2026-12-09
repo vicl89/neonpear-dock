@@ -4,6 +4,7 @@ pub use i18n::Language;
 pub mod desktop;
 pub mod menu;
 pub mod physics;
+pub mod preview;
 
 use std::fs;
 use std::path::PathBuf;

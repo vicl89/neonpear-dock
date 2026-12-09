@@ -22,6 +22,7 @@ const STATE_SKIP_TASKBAR: u32 = 0x1000;
 struct TrackedWindow {
     pid: Option<u32>,
     handle: OrgKdePlasmaWindow,
+    uuid: String,
     app_id: String,
     title: String,
     state: u32,
@@ -102,18 +103,18 @@ impl WindowTracker {
     {
         match event {
             ManagerEvent::WindowWithUuid { uuid, .. } => {
-                let win = manager.get_window_by_uuid(uuid, qh, ());
-                self.register_window(win);
+                let win = manager.get_window_by_uuid(uuid.clone(), qh, ());
+                self.register_window(win, uuid);
             }
             ManagerEvent::Window { id } if manager.version() < 13 => {
                 let win = manager.get_window(id, qh, ());
-                self.register_window(win);
+                self.register_window(win, String::new());
             }
             _ => {}
         }
     }
 
-    fn register_window(&mut self, handle: OrgKdePlasmaWindow) {
+    fn register_window(&mut self, handle: OrgKdePlasmaWindow, uuid: String) {
         let id = handle.id();
         let order = self.next_order;
         self.next_order += 1;
@@ -123,6 +124,7 @@ impl WindowTracker {
             TrackedWindow {
                 pid: None,
                 handle,
+                uuid,
                 app_id: String::new(),
                 title: String::new(),
                 state: 0,
@@ -417,11 +419,40 @@ impl WindowTracker {
             .collect()
     }
 
+    /// Devuelve las ventanas abiertas de `app` con estado extendido para el popup de vista previa.
+    pub fn preview_windows_for_app(
+        &self,
+        app: &DesktopApp,
+    ) -> Vec<dock_core::preview::PreviewWindowItem> {
+        let mut wins: Vec<&TrackedWindow> = self
+            .windows
+            .values()
+            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .collect();
+        wins.sort_by_key(|w| w.order);
+        wins.into_iter()
+            .map(|w| dock_core::preview::PreviewWindowItem {
+                id: w.order,
+                uuid: w.uuid.clone(),
+                title: w.title.clone(),
+                active: w.is_active(),
+                minimized: w.is_minimized(),
+            })
+            .collect()
+    }
+
     /// Activa (y desminimiza si hace falta) una ventana específica por su `order`.
     pub fn activate_window_by_order(&self, order: u64) {
         if let Some(win) = self.windows.values().find(|w| w.order == order) {
             win.handle
                 .set_state(STATE_ACTIVE | STATE_MINIMIZED, STATE_ACTIVE);
+        }
+    }
+
+    /// Solicita el cierre limpio de una ventana específica por su `order`.
+    pub fn close_window_by_order(&self, order: u64) {
+        if let Some(win) = self.windows.values().find(|w| w.order == order) {
+            win.handle.close();
         }
     }
 

@@ -14,3 +14,4 @@ wayland-protocols-plasma.workspace = true
 calloop.workspace = true
 calloop-wayland-source.workspace = true
 tracing.workspace = true
+zbus.workspace = true

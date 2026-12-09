@@ -11,6 +11,7 @@ mod blur;
 mod drag_ghost;
 
 use smithay_client_toolkit::{delegate_shm, shm::{slot::{Buffer, SlotPool}, Shm, ShmHandler}};
+mod screenshot;
 mod windows;
 
 use std::collections::{HashMap, HashSet};
@@ -83,6 +84,10 @@ pub enum SystemEvent {
     ConfigReloaded(DockConfig),
     PinDesktopFiles(Vec<String>),
     SystemFontChanged,
+    WindowThumbnailReady {
+        window_id: u64,
+        thumbnail: dock_core::preview::PreviewThumbnail,
+    },
 }
 
 enum DragTarget {
@@ -203,6 +208,21 @@ struct EdgeTrigger {
     _buffer: Option<Buffer>,
 }
 
+const PREVIEW_OPEN_DELAY_MS: u64 = 350;
+const PREVIEW_CLOSE_GRACE_MS: u64 = 220;
+
+struct WindowPreviewState {
+    entry_idx: usize,
+    entry_key: String,
+    app_name: String,
+    windows: Vec<dock_core::preview::PreviewWindowItem>,
+    thumbnails: std::collections::HashMap<u64, dock_core::preview::PreviewThumbnail>,
+    layout: Option<dock_core::preview::PreviewLayout>,
+    hovered_card: Option<usize>,
+    hovered_close: Option<usize>,
+    dirty: bool,
+}
+
 struct DividerResizeState {
     start_edge_dist: f32,
     start_icon_size: f32,
@@ -224,6 +244,10 @@ struct DockApp {
     layer_shell: LayerShell,
     shm: Shm,
     fan_stack: Option<FanStackState>,
+    window_preview: Option<WindowPreviewState>,
+    preview_hover_idx: Option<usize>,
+    preview_open_deadline: Option<Instant>,
+    preview_close_deadline: Option<Instant>,
     data_device_manager: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
     event_tx: calloop::channel::Sender<SystemEvent>,
@@ -396,6 +420,10 @@ impl DockApp {
         // Liberar renderer antes de destruir la wl_surface anterior
         self.renderer = None;
         self.fan_stack = None;
+        self.window_preview = None;
+        self.preview_hover_idx = None;
+        self.preview_open_deadline = None;
+        self.preview_close_deadline = None;
         let surface = self.compositor_state.create_surface(&self.qh);
         let layer_surface = self.layer_shell.create_layer_surface(
             &self.qh,
@@ -1006,10 +1034,59 @@ impl DockApp {
         }
     }
 
+    fn open_window_preview_for(&mut self, idx: usize) -> bool {
+        let Some(entry) = self.entries.get(idx) else {
+            return false;
+        };
+        let DockEntryKind::App(ref app) = entry.kind else {
+            return false;
+        };
+        let windows = self.window_tracker.preview_windows_for_app(app);
+        if windows.is_empty() {
+            return false;
+        }
+        let same_already_open = self.window_preview.as_ref().is_some_and(|p| {
+            p.entry_idx == idx && p.entry_key == entry.key && p.windows == windows
+        });
+        if same_already_open {
+            return false;
+        }
+        let targets: Vec<(u64, String)> = windows
+            .iter()
+            .filter(|w| !w.uuid.is_empty())
+            .map(|w| (w.id, w.uuid.clone()))
+            .collect();
+        self.window_preview = Some(WindowPreviewState {
+            entry_idx: idx,
+            entry_key: entry.key.clone(),
+            app_name: app.name.clone(),
+            windows,
+            thumbnails: std::collections::HashMap::new(),
+            layout: None,
+            hovered_card: None,
+            hovered_close: None,
+            dirty: true,
+        });
+        screenshot::request_window_thumbnails(targets, 384, 240, self.event_tx.clone());
+        true
+    }
+
+    fn clear_window_preview(&mut self) -> bool {
+        self.preview_open_deadline = None;
+        self.preview_close_deadline = None;
+        self.preview_hover_idx = None;
+        self.window_preview.take().is_some()
+    }
+
     fn next_timeout(&self) -> Option<Duration> {
         let now = Instant::now();
         let mut min_dur: Option<Duration> = None;
-        for deadline in [self.hide_deadline, self.menu_leave_deadline]
+        for deadline in [
+            self.hide_deadline,
+            self.menu_leave_deadline,
+            self.preview_open_deadline,
+            self.preview_close_deadline,
+        ]
             .into_iter()
             .flatten()
         {
@@ -1039,12 +1116,47 @@ impl DockApp {
             }
         }
 
+        if let Some(deadline) = self.preview_open_deadline {
+            if now >= deadline {
+                self.preview_open_deadline = None;
+                if self.fan_stack.is_none()
+                    && !self.physics.is_menu_open()
+                    && self.drag_state.is_none()
+                    && self.divider_resize.is_none()
+                {
+                    if let Some(idx) = self.preview_hover_idx {
+                        if self.open_window_preview_for(idx) {
+                            self.request_redraw();
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(deadline) = self.preview_close_deadline {
+            if now >= deadline {
+                self.preview_close_deadline = None;
+                if self.window_preview.take().is_some() {
+                    if self.config.hiding_enabled()
+                        && !self.physics.is_cursor_inside()
+                        && self.should_hide_now()
+                    {
+                        self.hide_deadline = Some(
+                            now + Duration::from_millis(self.config.auto_hide_delay_ms),
+                        );
+                    }
+                    self.request_redraw();
+                }
+            }
+        }
+
         if let Some(deadline) = self.hide_deadline {
             if now >= deadline {
                 self.hide_deadline = None;
                 if self.config.hiding_enabled()
                     && !self.physics.is_cursor_inside()
                     && !self.physics.has_menu()
+                    && self.window_preview.is_none()
                     && self.should_hide_now()
                     && self.physics.set_hidden(true)
                 {
@@ -1189,6 +1301,54 @@ impl DockApp {
             }
         }
 
+        // Cuando hay vista previa de ventanas abierta, añadimos su caja y puente a la píldora
+        if let Some(ref wp) = self.window_preview {
+            if let Some(ref pl) = wp.layout {
+                let [bx, by, bw, bh] = pl.box_rect;
+                let (px0, px1, py0, py1) = match self.config.position {
+                    dock_core::DockPosition::Left => (
+                        (layout.pill.x + layout.pill.width - 4.0)
+                            .min(bx - 4.0)
+                            .floor()
+                            .clamp(0.0, cw as f32) as i32,
+                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                    ),
+                    dock_core::DockPosition::Right => (
+                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                        (layout.pill.x + 4.0)
+                            .max(bx + bw + 4.0)
+                            .ceil()
+                            .clamp(0.0, cw as f32) as i32,
+                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                    ),
+                    dock_core::DockPosition::Top => (
+                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                        (layout.pill.y + layout.pill.height - 4.0)
+                            .min(by - 4.0)
+                            .floor()
+                            .clamp(0.0, ch as f32) as i32,
+                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                    ),
+                    dock_core::DockPosition::Bottom => (
+                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                        (layout.pill.y + 4.0)
+                            .max(by + bh + 4.0)
+                            .ceil()
+                            .clamp(0.0, ch as f32) as i32,
+                    ),
+                };
+                if px1 > px0 && py1 > py0 {
+                    rects.push((px0, py0, px1 - px0, py1 - py0));
+                }
+            }
+        }
+
         // Cuando hay menú abierto, añadimos su caja y el puente continuo hasta la píldora
         if self.physics.is_menu_open() {
             if let Some(menu) = &layout.menu {
@@ -1310,7 +1470,7 @@ impl DockApp {
 
         let mut layout = self.physics.compute_frame(&self.config);
 
-        if self.drag_state.as_ref().is_some_and(|d| d.active) {
+        if self.drag_state.as_ref().is_some_and(|d| d.active) || self.window_preview.is_some() {
             layout.tooltip = None;
         }
 
@@ -1509,6 +1669,55 @@ impl DockApp {
             } else {
                 renderer.clear_fan_stack();
             }
+
+            if let Some(ref mut wp) = self.window_preview {
+                if self.physics.is_menu_open() || self.fan_stack.is_some() {
+                    self.window_preview = None;
+                    renderer.clear_window_preview();
+                } else if let Some(slot) = layout.icons.get(wp.entry_idx) {
+                    let anchor_axis = if self.config.position.is_vertical() {
+                        slot.y + slot.size * 0.5
+                    } else {
+                        slot.x + slot.size * 0.5
+                    };
+                    let pill_rect = [
+                        layout.pill.x,
+                        layout.pill.y,
+                        layout.pill.width,
+                        layout.pill.height,
+                    ];
+                    let computed = dock_core::preview::PreviewLayout::compute(
+                        wp.app_name.clone(),
+                        &wp.windows,
+                        anchor_axis,
+                        pill_rect,
+                        (layout.canvas_width, layout.canvas_height),
+                        self.config.position,
+                    );
+                    if let Some(pl) = computed {
+                        if wp.dirty || wp.layout.is_none() {
+                            renderer.set_window_preview(
+                                &pl,
+                                &wp.thumbnails,
+                                wp.hovered_card,
+                                wp.hovered_close,
+                                glass_style.is_dark >= 0.5,
+                            );
+                            wp.dirty = false;
+                        }
+                        wp.layout = Some(pl);
+                    } else {
+                        self.window_preview = None;
+                        renderer.clear_window_preview();
+                    }
+                } else {
+                    self.window_preview = None;
+                    renderer.clear_window_preview();
+                }
+            } else {
+                renderer.clear_window_preview();
+            }
+
             renderer.render(
                 &layout,
                 self.config.corner_radius,
@@ -1797,8 +2006,94 @@ impl PointerHandler for DockApp {
                         && !self.physics.is_menu_open()
                         && self.drag_state.is_none()
                         && self.physics.divider_at_cursor(&self.config);
+                    let mut over_preview = false;
+                    let mut over_preview_interactive = false;
+                    if let Some(ref mut wp) = self.window_preview {
+                        if let Some(ref pl) = wp.layout {
+                            if pl.contains(pos.0, pos.1) {
+                                over_preview = true;
+                                self.preview_close_deadline = None;
+                                self.preview_open_deadline = None;
+                                let (new_card, new_close) = match pl.hit_test(pos.0, pos.1) {
+                                    Some(dock_core::preview::PreviewHit::Close(i)) => {
+                                        over_preview_interactive = true;
+                                        (Some(i), Some(i))
+                                    }
+                                    Some(dock_core::preview::PreviewHit::Card(i)) => {
+                                        over_preview_interactive = true;
+                                        (Some(i), None)
+                                    }
+                                    None => (None, None),
+                                };
+                                if wp.hovered_card != new_card || wp.hovered_close != new_close {
+                                    wp.hovered_card = new_card;
+                                    wp.hovered_close = new_close;
+                                    wp.dirty = true;
+                                }
+                            } else if wp.hovered_card.is_some() || wp.hovered_close.is_some() {
+                                wp.hovered_card = None;
+                                wp.hovered_close = None;
+                                wp.dirty = true;
+                            }
+                        }
+                    }
+
+                    if !over_preview
+                        && self.fan_stack.is_none()
+                        && !self.physics.is_menu_open()
+                        && self.drag_state.is_none()
+                    {
+                        if let Some(idx) = self.physics.icon_at_cursor(&self.config) {
+                            let has_windows = matches!(
+                                self.entries.get(idx).map(|e| &e.kind),
+                                Some(DockEntryKind::App(app))
+                                    if !self.window_tracker.preview_windows_for_app(app).is_empty()
+                            );
+                            if has_windows {
+                                self.preview_close_deadline = None;
+                                if let Some(ref wp) = self.window_preview {
+                                    if wp.entry_idx != idx {
+                                        let _ = self.open_window_preview_for(idx);
+                                    }
+                                } else if self.preview_hover_idx != Some(idx)
+                                    || self.preview_open_deadline.is_none()
+                                {
+                                    self.preview_hover_idx = Some(idx);
+                                    self.preview_open_deadline = Some(
+                                        Instant::now()
+                                            + Duration::from_millis(PREVIEW_OPEN_DELAY_MS),
+                                    );
+                                }
+                            } else {
+                                self.preview_hover_idx = None;
+                                self.preview_open_deadline = None;
+                                if self.window_preview.is_some()
+                                    && self.preview_close_deadline.is_none()
+                                {
+                                    self.preview_close_deadline = Some(
+                                        Instant::now()
+                                            + Duration::from_millis(PREVIEW_CLOSE_GRACE_MS),
+                                    );
+                                }
+                            }
+                        } else {
+                            self.preview_hover_idx = None;
+                            self.preview_open_deadline = None;
+                            if self.window_preview.is_some()
+                                && self.preview_close_deadline.is_none()
+                            {
+                                self.preview_close_deadline = Some(
+                                    Instant::now()
+                                        + Duration::from_millis(PREVIEW_CLOSE_GRACE_MS),
+                                );
+                            }
+                        }
+                    }
+
                     let target_cursor = if over_divider {
                         self.resize_cursor_icon()
+                    } else if over_preview_interactive {
+                        CursorIcon::Pointer
                     } else {
                         CursorIcon::Default
                     };
@@ -1939,10 +2234,20 @@ impl PointerHandler for DockApp {
                         fs.closing = true;
                         fs.dirty = true;
                     }
+                    self.preview_hover_idx = None;
+                    self.preview_open_deadline = None;
+                    if self.window_preview.is_some() {
+                        self.preview_close_deadline = Some(
+                            Instant::now() + Duration::from_millis(PREVIEW_CLOSE_GRACE_MS),
+                        );
+                    }
                     if self.physics.is_menu_open() {
                         self.menu_leave_deadline =
                             Some(Instant::now() + Duration::from_millis(MENU_LEAVE_GRACE_MS));
-                    } else if self.config.hiding_enabled() && self.should_hide_now() {
+                    } else if self.window_preview.is_none()
+                        && self.config.hiding_enabled()
+                        && self.should_hide_now()
+                    {
                         self.hide_deadline = Some(
                             Instant::now() + Duration::from_millis(self.config.auto_hide_delay_ms),
                         );
@@ -2057,6 +2362,42 @@ impl PointerHandler for DockApp {
                         fs.dirty = true;
                         needs_redraw = true;
                         continue;
+                    }
+                    if let Some(hit_action) = self.window_preview.as_ref().and_then(|wp| {
+                        let pl = wp.layout.as_ref()?;
+                        let pos = (event.position.0 as f32, event.position.1 as f32);
+                        pl.hit_test(pos.0, pos.1).map(|hit| (wp.entry_idx, hit, pl.cards.clone()))
+                    }) {
+                        let (entry_idx, hit, cards) = hit_action;
+                        match hit {
+                            dock_core::preview::PreviewHit::Close(card_idx) => {
+                                if let Some(card) = cards.get(card_idx) {
+                                    self.window_tracker.close_window_by_order(card.window_id);
+                                    if let Some(ref mut wp) = self.window_preview {
+                                        wp.windows.retain(|w| w.id != card.window_id);
+                                        wp.hovered_card = None;
+                                        wp.hovered_close = None;
+                                        wp.dirty = true;
+                                        if wp.windows.is_empty() {
+                                            self.window_preview = None;
+                                        }
+                                    }
+                                    let _ = entry_idx;
+                                    needs_redraw = true;
+                                }
+                                continue;
+                            }
+                            dock_core::preview::PreviewHit::Card(card_idx) => {
+                                if let Some(card) = cards.get(card_idx) {
+                                    self.window_tracker.activate_window_by_order(card.window_id);
+                                }
+                                self.clear_window_preview();
+                                needs_redraw = true;
+                                continue;
+                            }
+                        }
+                    } else if self.clear_window_preview() {
+                        needs_redraw = true;
                     }
                     if self.physics.is_menu_open() {
                         if let Some(item_idx) = self.physics.menu_hit_test(&self.config) {
@@ -3056,6 +3397,10 @@ pub fn run_wayland_loop(
         layer_shell,
         shm,
         fan_stack: None,
+        window_preview: None,
+        preview_hover_idx: None,
+        preview_open_deadline: None,
+        preview_close_deadline: None,
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
         event_tx,
@@ -3107,6 +3452,18 @@ pub fn run_wayland_loop(
         .insert_source(event_rx, |event, _, state| {
             if let ChannelEvent::Msg(msg) = event {
                 match msg {
+                    SystemEvent::WindowThumbnailReady {
+                        window_id,
+                        thumbnail,
+                    } => {
+                        if let Some(ref mut wp) = state.window_preview {
+                            if wp.windows.iter().any(|w| w.id == window_id) {
+                                wp.thumbnails.insert(window_id, thumbnail);
+                                wp.dirty = true;
+                                state.request_redraw();
+                            }
+                        }
+                    }
                     SystemEvent::SetDark(is_dark) => {
                         tracing::info!(is_dark, "Cambio de esquema de color detectado");
                         state.theme.set_dark(is_dark);
