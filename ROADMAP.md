@@ -17,6 +17,10 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Ventanas y Flujo** | Efecto *Aero Peek* al pasar el cursor sobre una miniatura (resaltado temporal de ventana vía `KWin HighlightWindow` manteniendo el dock visible) | Media / Media | `v0.7` | ✅ Completado |
 | **Interacción (macOS)** | Redimensionar el dock arrastrando la barra separadora (con cursor de redimensionado) | Media / Baja | `v0.7` | ✅ Completado |
 | **Multi-monitor (Fix)** | Corregir el modo "Seguir al cursor" en KDE Plasma 6 / Wayland | Alta / Media | `v0.7` | ✅ Completado |
+| **Rendimiento / Stacks** | Optimizar la carga de Stacks en carpetas con imágenes pesadas (caché Freedesktop `~/.cache/thumbnails/` y decodificación asíncrona progresiva sin bloquear la UI) | Alta / Media | `v0.8` | ⏳ Pendiente |
+| **Ventanas y Flujo** | Interruptor independiente para el efecto *Aero Peek* (`HighlightWindow`) en `dock-settings` (traducido a los 9 idiomas) | Media / Baja | `v0.8` | ⏳ Pendiente |
+| **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por escritorio virtual actual (`org_kde_plasma_window_management`) | Media / Media | `v0.8` | ⏳ Pendiente |
+| **Carpetas / Stacks** | Navegación por teclado con flechas y `Enter` en modos Cuadrícula y Lista (paridad con macOS) | Baja / Baja | `v0.8` | ⏳ Pendiente |
 
 ## Fuera de alcance (Descartado)
 
