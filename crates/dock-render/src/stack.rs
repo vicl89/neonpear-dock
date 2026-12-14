@@ -5,7 +5,7 @@ use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Sw
 use dock_core::stack::{FanLayout, FanStackData, GridLayout, ListLayout};
 
 const ARROW_LIST_FOLDER_SVG: &[u8] = include_bytes!("../assets/arrow_list_folder.svg");
-use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use resvg::tiny_skia::{BlendMode, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, PixmapRef, Transform};
 
 const CURVED_ARROW_SVG: &[u8] = include_bytes!("../assets/curved_arrow.svg");
 use wgpu::util::DeviceExt;
@@ -327,28 +327,38 @@ impl FanStackPipeline {
                 Color::rgba(28, 30, 38, 245)
             };
 
+            let fan_pad_u = (5.0 * scale).ceil() as u32;
+            let fan_pad = fan_pad_u as f32;
             for (item, slot) in data.items.iter().zip(layout.slots.iter()) {
-                let decoded = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let raw = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let decoded = if is_thumbnail_item(item.is_dir, item.icon_path.as_deref(), &item.path) {
+                    stylize_thumbnail(&raw)
+                } else {
+                    raw
+                };
                 let icon_sprite =
                     self.upload_sprite(device, queue, decoded.width, decoded.height, &decoded.rgba_premul);
 
                 let pw = (slot.label_w * scale).ceil().max(16.0) as u32;
                 let ph = (slot.label_h * scale).ceil().max(12.0) as u32;
-                let mut pm = Pixmap::new(pw, ph).unwrap();
-                draw_pill(&mut pm, 0.0, 0.0, pw as f32, ph as f32, is_dark);
+                let tw = pw + fan_pad_u * 2;
+                let th = ph + fan_pad_u * 2;
+                let mut pm = Pixmap::new(tw, th).unwrap();
+                draw_pill_shadow(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
+                draw_pill(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
                     &mut pm,
                     &truncate_single_line(&item.name, 34),
-                    10.0 * scale,
-                    0.0,
+                    fan_pad + 10.0 * scale,
+                    fan_pad,
                     (pw as f32 - 16.0 * scale).max(12.0),
                     ph as f32,
                     15.4 * scale,
                     text_color,
                 );
-                let label_sprite = self.upload_sprite(device, queue, pw, ph, pm.data());
+                let label_sprite = self.upload_sprite(device, queue, tw, th, pm.data());
                 self.baked_slots.push(BakedSlot {
                     icon: icon_sprite,
                     label: label_sprite,
@@ -361,27 +371,32 @@ impl FanStackPipeline {
                 layout.more_label_text.as_deref(),
             ) {
                 let d = (layout.more_button_radius * 2.0 * scale).ceil().max(24.0) as u32;
-                let mut cpm = Pixmap::new(d, d).unwrap();
-                draw_more_circle(&mut cpm, d as f32 * 0.5, d as f32 * 0.5, d as f32 * 0.48, is_dark, custom_tint);
-                self.more_circle = Some(self.upload_sprite(device, queue, d, d, cpm.data()));
+                let cd = d + fan_pad_u * 2;
+                let mut cpm = Pixmap::new(cd, cd).unwrap();
+                draw_circle_shadow(&mut cpm, cd as f32 * 0.5, cd as f32 * 0.5, d as f32 * 0.48, scale);
+                draw_more_circle(&mut cpm, cd as f32 * 0.5, cd as f32 * 0.5, d as f32 * 0.48, is_dark, custom_tint);
+                self.more_circle = Some(self.upload_sprite(device, queue, cd, cd, cpm.data()));
 
                 let pw = (lw * scale).ceil().max(24.0) as u32;
                 let ph = (lh * scale).ceil().max(12.0) as u32;
-                let mut lpm = Pixmap::new(pw, ph).unwrap();
-                draw_pill(&mut lpm, 0.0, 0.0, pw as f32, ph as f32, is_dark);
+                let tw = pw + fan_pad_u * 2;
+                let th = ph + fan_pad_u * 2;
+                let mut lpm = Pixmap::new(tw, th).unwrap();
+                draw_pill_shadow(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
+                draw_pill(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
                     &mut lpm,
                     label,
-                    8.0 * scale,
-                    0.0,
+                    fan_pad + 8.0 * scale,
+                    fan_pad,
                     (pw as f32 - 16.0 * scale).max(12.0),
                     ph as f32,
                     12.0 * scale,
                     text_color,
                 );
-                self.more_label = Some(self.upload_sprite(device, queue, pw, ph, lpm.data()));
+                self.more_label = Some(self.upload_sprite(device, queue, tw, th, lpm.data()));
             } else {
                 self.more_circle = None;
                 self.more_label = None;
@@ -410,12 +425,16 @@ impl FanStackPipeline {
             };
             queue.write_buffer(&baked.icon.uniform_buffer, 0, bytemuck::bytes_of(&icon_u));
 
+            let fan_pad_px = (5.0 * scale).ceil();
             let label_u = QuadUniform {
                 center: [
                     (slot.label_x + slot.label_w * 0.5) * scale,
                     (slot.label_y + slot.label_h * 0.5) * scale,
                 ],
-                size: [slot.label_w * scale, slot.label_h * scale],
+                size: [
+                    slot.label_w * scale + fan_pad_px * 2.0,
+                    slot.label_h * scale + fan_pad_px * 2.0,
+                ],
                 resolution: res,
                 angle_rad: slot.angle_rad,
                 opacity,
@@ -424,9 +443,10 @@ impl FanStackPipeline {
             queue.write_buffer(&baked.label.uniform_buffer, 0, bytemuck::bytes_of(&label_u));
         }
 
+        let fan_pad_px = (5.0 * scale).ceil();
         if let (Some([cx, cy]), Some(ref circle)) = (layout.more_button_center, &self.more_circle) {
             let zoom = if hover_more { 1.1 } else { 1.0 };
-            let d = layout.more_button_radius * 2.0 * scale * zoom;
+            let d = (layout.more_button_radius * 2.0 * scale + fan_pad_px * 2.0) * zoom;
             let u = QuadUniform {
                 center: [cx * scale, cy * scale],
                 size: [d, d],
@@ -440,7 +460,7 @@ impl FanStackPipeline {
         if let (Some([lx, ly, lw, lh]), Some(ref label)) = (layout.more_label_rect, &self.more_label) {
             let u = QuadUniform {
                 center: [(lx + lw * 0.5) * scale, (ly + lh * 0.5) * scale],
-                size: [lw * scale, lh * scale],
+                size: [lw * scale + fan_pad_px * 2.0, lh * scale + fan_pad_px * 2.0],
                 resolution: res,
                 angle_rad: layout.more_angle_rad,
                 opacity,
@@ -557,7 +577,12 @@ impl FanStackPipeline {
 
             // 2. Íconos y etiquetas de cada celda
             for (item, slot) in data.items.iter().zip(layout.slots.iter()) {
-                let decoded = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let raw = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let decoded = if is_thumbnail_item(item.is_dir, item.icon_path.as_deref(), &item.path) {
+                    stylize_thumbnail(&raw)
+                } else {
+                    raw
+                };
                 let icon_sprite = self.upload_sprite(
                     device,
                     queue,
@@ -829,7 +854,12 @@ impl FanStackPipeline {
 
             // 2. Filas (ícono pequeño + etiqueta)
             for (item, slot) in data.items.iter().zip(layout.slots.iter()) {
-                let decoded = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let raw = load_icon_rgba(item.icon_path.as_deref().map(Path::new), icon_px);
+                let decoded = if is_thumbnail_item(item.is_dir, item.icon_path.as_deref(), &item.path) {
+                    stylize_thumbnail(&raw)
+                } else {
+                    raw
+                };
                 let icon_sprite = self.upload_sprite(
                     device,
                     queue,
@@ -969,6 +999,8 @@ impl FanStackPipeline {
         let Some(slot) = self.baked_slots.get_mut(slot_idx) else {
             return false;
         };
+        let styled = stylize_thumbnail(decoded);
+        let decoded = &styled;
         let w = decoded.width.max(1);
         let h = decoded.height.max(1);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1441,6 +1473,194 @@ fn draw_back_arrow(pixmap: &mut Pixmap, scale: f32, color: Color, left_pad: f32)
             dst[di + 1] = (sg + (dst[di + 1] as u32 * inv) / 255).min(255) as u8;
             dst[di + 2] = (sb + (dst[di + 2] as u32 * inv) / 255).min(255) as u8;
             dst[di + 3] = (sa + (dst[di + 3] as u32 * inv) / 255).min(255) as u8;
+        }
+    }
+}
+
+fn is_thumbnail_item(is_dir: bool, icon_path: Option<&str>, item_path: &str) -> bool {
+    if is_dir {
+        return false;
+    }
+    let Some(icon_p) = icon_path else {
+        return false;
+    };
+    let lower_icon = icon_p.to_ascii_lowercase();
+    if lower_icon.ends_with(".svg") || lower_icon.ends_with(".svgz") {
+        return false;
+    }
+    if lower_icon.contains("/.cache/thumbnails/") {
+        return true;
+    }
+    let lower_item = item_path.to_ascii_lowercase();
+    matches!(
+        Path::new(&lower_item).extension().and_then(|e| e.to_str()),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "gif"
+                | "bmp"
+                | "avif"
+                | "tif"
+                | "tiff"
+                | "jxl"
+                | "heic"
+                | "heif"
+                | "qoi"
+        )
+    )
+}
+
+fn stylize_thumbnail(decoded: &crate::icons::DecodedIcon) -> crate::icons::DecodedIcon {
+    let w = decoded.width;
+    let h = decoded.height;
+    if w < 12 || h < 12 || decoded.rgba_premul.len() != (w as usize) * (h as usize) * 4 {
+        return decoded.clone();
+    }
+
+    // Detectar el rectángulo real de la foto (respetando fotos panorámicas o verticales)
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    for y in 0..h {
+        let row = (y * w) as usize * 4;
+        for x in 0..w {
+            let a = decoded.rgba_premul[row + (x as usize) * 4 + 3];
+            if a > 8 {
+                if x < min_x { min_x = x; }
+                if y < min_y { min_y = y; }
+                if x > max_x { max_x = x; }
+                if y > max_y { max_y = y; }
+            }
+        }
+    }
+    if min_x >= max_x || min_y >= max_y {
+        return decoded.clone();
+    }
+    let src_w = (max_x - min_x + 1) as f32;
+    let src_h = (max_y - min_y + 1) as f32;
+    if src_w < 8.0 || src_h < 8.0 {
+        return decoded.clone();
+    }
+
+    let min_dim = w.min(h) as f32;
+    let pad = (min_dim * 0.075).clamp(2.5, 6.0);
+    let avail_w = (w as f32 - pad * 2.0).max(4.0);
+    let avail_h = (h as f32 - pad * 2.0).max(4.0);
+    let fit = (avail_w / src_w).min(avail_h / src_h).min(1.0);
+    let dst_w = (src_w * fit).max(4.0);
+    let dst_h = (src_h * fit).max(4.0);
+    let dst_x = (w as f32 - dst_w) * 0.5;
+    let dst_y = (h as f32 - dst_h) * 0.5;
+    let radius = (dst_w.min(dst_h) * 0.14).clamp(2.5, 7.5);
+
+    let Some(src_ref) = PixmapRef::from_bytes(&decoded.rgba_premul, w, h) else {
+        return decoded.clone();
+    };
+    let Some(mut img_pm) = Pixmap::new(w, h) else {
+        return decoded.clone();
+    };
+    let paint = PixmapPaint {
+        opacity: 1.0,
+        blend_mode: BlendMode::SourceOver,
+        quality: FilterQuality::Bilinear,
+    };
+    let transform = Transform::from_translate(-(min_x as f32), -(min_y as f32))
+        .post_scale(fit, fit)
+        .post_translate(dst_x, dst_y);
+    img_pm.draw_pixmap(0, 0, src_ref, &paint, transform, None);
+
+    // Máscara SDF con esquinas redondeadas y antialiasing subpíxel en los 4 bordes
+    let cx = dst_x + dst_w * 0.5;
+    let cy = dst_y + dst_h * 0.5;
+    let hx = dst_w * 0.5;
+    let hy = dst_h * 0.5;
+    let data = img_pm.data_mut();
+    for y in 0..h {
+        let py = y as f32 + 0.5;
+        let qy = (py - cy).abs() - (hy - radius);
+        let row = (y * w) as usize * 4;
+        for x in 0..w {
+            let px = x as f32 + 0.5;
+            let qx = (px - cx).abs() - (hx - radius);
+            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+            let inside = qx.max(qy).min(0.0);
+            let dist = outside + inside - radius;
+            let cov = (0.5 - dist).clamp(0.0, 1.0);
+            if cov < 0.999 {
+                let idx = row + (x as usize) * 4;
+                if cov <= 0.001 {
+                    data[idx] = 0;
+                    data[idx + 1] = 0;
+                    data[idx + 2] = 0;
+                    data[idx + 3] = 0;
+                } else {
+                    data[idx] = (data[idx] as f32 * cov).round() as u8;
+                    data[idx + 1] = (data[idx + 1] as f32 * cov).round() as u8;
+                    data[idx + 2] = (data[idx + 2] as f32 * cov).round() as u8;
+                    data[idx + 3] = (data[idx + 3] as f32 * cov).round() as u8;
+                }
+            }
+        }
+    }
+
+    // Sombra suave multicapa estilo macOS debajo de la miniatura redondeada
+    let Some(mut out_pm) = Pixmap::new(w, h) else {
+        return decoded.clone();
+    };
+    let s_factor = (min_dim / 64.0).clamp(0.45, 1.5);
+    for &(expand, dy, alpha) in &[(2.4_f32, 1.8_f32, 14_u8), (1.3, 1.1, 22), (0.4, 0.6, 28)] {
+        let e = expand * s_factor;
+        let oy = dy * s_factor;
+        if let Some(path) = rounded_rect_path(
+            dst_x - e,
+            dst_y + oy - e * 0.45,
+            dst_w + e * 2.0,
+            dst_h + e * 2.0,
+            radius + e,
+        ) {
+            let mut sp = Paint { anti_alias: true, ..Default::default() };
+            sp.set_color_rgba8(0, 0, 0, alpha);
+            out_pm.fill_path(&path, &sp, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
+    out_pm.draw_pixmap(0, 0, img_pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+
+    crate::icons::DecodedIcon {
+        width: w,
+        height: h,
+        rgba_premul: out_pm.take(),
+    }
+}
+
+fn draw_pill_shadow(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, scale: f32) {
+    let base_r = (h * 0.5).min(w * 0.5);
+    for &(expand, dy, alpha) in &[(2.4_f32, 1.8_f32, 14_u8), (1.3, 1.1, 22), (0.4, 0.6, 26)] {
+        let e = expand * scale;
+        let oy = dy * scale;
+        if let Some(path) = rounded_rect_path(
+            x - e,
+            y + oy - e * 0.45,
+            w + e * 2.0,
+            h + e * 2.0,
+            base_r + e,
+        ) {
+            let mut sp = Paint { anti_alias: true, ..Default::default() };
+            sp.set_color_rgba8(0, 0, 0, alpha);
+            pixmap.fill_path(&path, &sp, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
+fn draw_circle_shadow(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, scale: f32) {
+    for &(expand, dy, alpha) in &[(2.4_f32, 1.8_f32, 14_u8), (1.3, 1.1, 22), (0.4, 0.6, 26)] {
+        if let Some(circle) = PathBuilder::from_circle(cx, cy + dy * scale, r + expand * scale) {
+            let mut sp = Paint { anti_alias: true, ..Default::default() };
+            sp.set_color_rgba8(0, 0, 0, alpha);
+            pixmap.fill_path(&circle, &sp, FillRule::Winding, Transform::identity(), None);
         }
     }
 }
