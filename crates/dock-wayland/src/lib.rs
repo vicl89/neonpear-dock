@@ -64,6 +64,10 @@ use wayland_protocols_plasma::blur::client::{
     org_kde_kwin_blur::OrgKdeKwinBlur,
     org_kde_kwin_blur_manager::OrgKdeKwinBlurManager,
 };
+use wayland_protocols_plasma::plasma_virtual_desktop::client::{
+    org_kde_plasma_virtual_desktop::{self, OrgKdePlasmaVirtualDesktop},
+    org_kde_plasma_virtual_desktop_management::{self, OrgKdePlasmaVirtualDesktopManagement},
+};
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window::{self, OrgKdePlasmaWindow},
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
@@ -2889,6 +2893,38 @@ impl LayerShellHandler for DockApp {
     }
 }
 
+impl Dispatch<OrgKdePlasmaVirtualDesktopManagement, ()> for DockApp {
+    fn event(
+        state: &mut Self,
+        proxy: &OrgKdePlasmaVirtualDesktopManagement,
+        event: org_kde_plasma_virtual_desktop_management::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if state.window_tracker.handle_vd_manager_event(proxy, event, qh) {
+            state.sync_dock_state();
+        }
+    }
+}
+
+impl Dispatch<OrgKdePlasmaVirtualDesktop, ()> for DockApp {
+    fn event(
+        state: &mut Self,
+        proxy: &OrgKdePlasmaVirtualDesktop,
+        event: org_kde_plasma_virtual_desktop::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if state.window_tracker.handle_vd_event(proxy, event) {
+            state.window_preview = None;
+            state.set_window_peek(None);
+            state.sync_dock_state();
+        }
+    }
+}
+
 impl Dispatch<OrgKdePlasmaWindowManagement, ()> for DockApp {
     fn event(
         state: &mut Self,
@@ -3398,7 +3434,7 @@ pub fn run_wayland_loop(
         layer_surface.wl_surface(),
         &qh,
     );
-    let window_tracker = WindowTracker::bind(&globals, &qh);
+    let window_tracker = WindowTracker::bind(&globals, &qh, config.current_desktop_only);
 
     layer_surface.commit();
 
@@ -3540,6 +3576,9 @@ pub fn run_wayland_loop(
                         tracing::info!("config.toml recargado en caliente");
                         let monitor_changed = state.config.monitor != new_config.monitor;
                         state.pinned_apps = state.catalog.resolve_pinned(&new_config.pinned_apps);
+                        state
+                            .window_tracker
+                            .set_filter_current_desktop(new_config.current_desktop_only);
                         state.config = new_config;
                         if monitor_changed {
                             state.apply_monitor_config();

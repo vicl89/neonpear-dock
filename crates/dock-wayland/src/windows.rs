@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use dock_core::desktop::{normalize_id, DesktopApp, DockEntry};
 use wayland_client::{
@@ -6,6 +6,12 @@ use wayland_client::{
     globals::GlobalList,
     protocol::wl_surface::WlSurface,
     Dispatch, Proxy, QueueHandle,
+};
+use wayland_protocols_plasma::plasma_virtual_desktop::client::{
+    org_kde_plasma_virtual_desktop::{Event as VdEvent, OrgKdePlasmaVirtualDesktop},
+    org_kde_plasma_virtual_desktop_management::{
+        Event as VdManagerEvent, OrgKdePlasmaVirtualDesktopManagement,
+    },
 };
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window::{Event as WindowEvent, OrgKdePlasmaWindow},
@@ -16,6 +22,7 @@ const STATE_ACTIVE: u32 = 0x1;
 const STATE_MINIMIZED: u32 = 0x2;
 const STATE_MAXIMIZED: u32 = 0x4;
 const STATE_FULLSCREEN: u32 = 0x8;
+const STATE_ON_ALL_DESKTOPS: u32 = 0x40;
 const STATE_DEMANDS_ATTENTION: u32 = 0x80;
 const STATE_SKIP_TASKBAR: u32 = 0x1000;
 
@@ -29,6 +36,7 @@ struct TrackedWindow {
     geometry: Option<(i32, i32, i32, i32)>,
     order: u64,
     last_min_geom: Option<(u32, u32, u32, u32)>,
+    virtual_desktops: HashSet<String>,
 }
 
 impl TrackedWindow {
@@ -52,6 +60,10 @@ impl TrackedWindow {
         (self.state & STATE_DEMANDS_ATTENTION) != 0
     }
 
+    fn on_all_desktops(&self) -> bool {
+        (self.state & STATE_ON_ALL_DESKTOPS) != 0
+    }
+
     fn skip_taskbar(&self) -> bool {
         (self.state & STATE_SKIP_TASKBAR) != 0
     }
@@ -59,14 +71,21 @@ impl TrackedWindow {
 
 pub struct WindowTracker {
     _manager: Option<OrgKdePlasmaWindowManagement>,
+    _vd_manager: Option<OrgKdePlasmaVirtualDesktopManagement>,
+    desktop_handles: HashMap<String, OrgKdePlasmaVirtualDesktop>,
+    desktop_ids: HashMap<ObjectId, String>,
+    active_desktops: HashSet<String>,
+    filter_current_desktop: bool,
     windows: HashMap<ObjectId, TrackedWindow>,
     next_order: u64,
 }
 
 impl WindowTracker {
-    pub fn bind<D>(globals: &GlobalList, qh: &QueueHandle<D>) -> Self
+    pub fn bind<D>(globals: &GlobalList, qh: &QueueHandle<D>, filter_current_desktop: bool) -> Self
     where
-        D: Dispatch<OrgKdePlasmaWindowManagement, ()> + 'static,
+        D: Dispatch<OrgKdePlasmaWindowManagement, ()>
+            + Dispatch<OrgKdePlasmaVirtualDesktopManagement, ()>
+            + 'static,
     {
         let max_ver = OrgKdePlasmaWindowManagement::interface().version;
         let manager = match globals.bind::<OrgKdePlasmaWindowManagement, _, _>(qh, 1..=max_ver, ()) {
@@ -85,11 +104,125 @@ impl WindowTracker {
             }
         };
 
+        let vd_max_ver = OrgKdePlasmaVirtualDesktopManagement::interface().version;
+        let vd_manager = match globals.bind::<OrgKdePlasmaVirtualDesktopManagement, _, _>(
+            qh,
+            1..=vd_max_ver,
+            (),
+        ) {
+            Ok(mgr) => {
+                tracing::info!(
+                    version = mgr.version(),
+                    "Protocolo org_kde_plasma_virtual_desktop_management activo"
+                );
+                Some(mgr)
+            }
+            Err(_) => {
+                tracing::debug!(
+                    "org_kde_plasma_virtual_desktop_management no disponible; el filtrado por escritorio virtual quedará inactivo"
+                );
+                None
+            }
+        };
+
         Self {
             _manager: manager,
+            _vd_manager: vd_manager,
+            desktop_handles: HashMap::new(),
+            desktop_ids: HashMap::new(),
+            active_desktops: HashSet::new(),
+            filter_current_desktop,
             windows: HashMap::new(),
             next_order: 0,
         }
+    }
+
+
+    pub fn set_filter_current_desktop(&mut self, enabled: bool) -> bool {
+        if self.filter_current_desktop != enabled {
+            self.filter_current_desktop = enabled;
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_vd_manager_event<D>(
+        &mut self,
+        manager: &OrgKdePlasmaVirtualDesktopManagement,
+        event: VdManagerEvent,
+        qh: &QueueHandle<D>,
+    ) -> bool
+    where
+        D: Dispatch<OrgKdePlasmaVirtualDesktop, ()> + 'static,
+    {
+        match event {
+            VdManagerEvent::DesktopCreated { desktop_id, .. } => {
+                let handle = manager.get_virtual_desktop(desktop_id.clone(), qh, ());
+                self.desktop_ids.insert(handle.id(), desktop_id.clone());
+                self.desktop_handles.insert(desktop_id, handle);
+                false
+            }
+            VdManagerEvent::DesktopRemoved { desktop_id } => {
+                if let Some(handle) = self.desktop_handles.remove(&desktop_id) {
+                    self.desktop_ids.remove(&handle.id());
+                }
+                self.active_desktops.remove(&desktop_id)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn handle_vd_event(
+        &mut self,
+        desktop: &OrgKdePlasmaVirtualDesktop,
+        event: VdEvent,
+    ) -> bool {
+        let obj_id = desktop.id();
+        match event {
+            VdEvent::DesktopId { desktop_id } => {
+                self.desktop_ids.insert(obj_id, desktop_id);
+                false
+            }
+            VdEvent::Activated => {
+                if let Some(id) = self.desktop_ids.get(&obj_id).cloned() {
+                    return self.active_desktops.insert(id);
+                }
+                false
+            }
+            VdEvent::Deactivated => {
+                if let Some(id) = self.desktop_ids.get(&obj_id).cloned() {
+                    return self.active_desktops.remove(&id);
+                }
+                false
+            }
+            VdEvent::Removed => {
+                if let Some(id) = self.desktop_ids.remove(&obj_id) {
+                    self.desktop_handles.remove(&id);
+                    return self.active_desktops.remove(&id);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn is_on_current_desktop(&self, win: &TrackedWindow) -> bool {
+        if self.active_desktops.is_empty() || win.on_all_desktops() || win.virtual_desktops.is_empty() {
+            return true;
+        }
+        win.virtual_desktops
+            .iter()
+            .any(|d| self.active_desktops.contains(d))
+    }
+
+    fn is_window_included(&self, win: &TrackedWindow) -> bool {
+        if win.skip_taskbar() {
+            return false;
+        }
+        if self.filter_current_desktop && !self.is_on_current_desktop(win) {
+            return false;
+        }
+        true
     }
 
     /// Procesa eventos del gestor de ventanas de KWin y solicita el handle de cada ventana nueva.
@@ -131,6 +264,7 @@ impl WindowTracker {
                 geometry: None,
                 order,
                 last_min_geom: None,
+                virtual_desktops: HashSet::new(),
             },
         );
     }
@@ -188,6 +322,22 @@ impl WindowTracker {
                 }
                 false
             }
+            WindowEvent::VirtualDesktopEntered { id: desktop_id } => {
+                if let Some(entry) = self.windows.get_mut(&id) {
+                    if entry.virtual_desktops.insert(desktop_id) {
+                        return true;
+                    }
+                }
+                false
+            }
+            WindowEvent::VirtualDesktopLeft { is: desktop_id } => {
+                if let Some(entry) = self.windows.get_mut(&id) {
+                    if entry.virtual_desktops.remove(&desktop_id) {
+                        return true;
+                    }
+                }
+                false
+            }
             WindowEvent::Unmapped => {
                 if let Some(removed) = self.windows.remove(&id) {
                     if removed.handle.version() >= 4 {
@@ -212,7 +362,7 @@ impl WindowTracker {
         let own_norm = normalize_id(own_namespace);
 
         for win in self.windows.values() {
-            if win.skip_taskbar() || win.is_minimized() {
+            if win.skip_taskbar() || win.is_minimized() || !self.is_on_current_desktop(win) {
                 continue;
             }
             if !own_norm.is_empty() && normalize_id(&win.app_id) == own_norm {
@@ -251,7 +401,7 @@ impl WindowTracker {
         let mut list: Vec<&TrackedWindow> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && !w.app_id.trim().is_empty())
+            .filter(|w| self.is_window_included(w) && !w.app_id.trim().is_empty())
             .collect();
         list.sort_by_key(|w| w.order);
         list.into_iter()
@@ -266,7 +416,7 @@ impl WindowTracker {
             .map(|entry| {
                 self.windows
                     .values()
-                    .any(|w| !w.skip_taskbar() && entry.matches_window_app_id(&w.app_id))
+                    .any(|w| self.is_window_included(w) && entry.matches_window_app_id(&w.app_id))
             })
             .collect()
     }
@@ -305,7 +455,7 @@ impl WindowTracker {
             .map(|entry| {
                 let mut has_any = false;
                 for w in self.windows.values() {
-                    if !w.skip_taskbar() && entry.matches_window_app_id(&w.app_id) {
+                    if self.is_window_included(w) && entry.matches_window_app_id(&w.app_id) {
                         has_any = true;
                         if !w.is_minimized() {
                             return false;
@@ -323,7 +473,7 @@ impl WindowTracker {
             .iter()
             .map(|entry| {
                 self.windows.values().any(|w| {
-                    !w.skip_taskbar()
+                    self.is_window_included(w)
                         && w.demands_attention()
                         && entry.matches_window_app_id(&w.app_id)
                 })
@@ -337,7 +487,7 @@ impl WindowTracker {
         let matching: Vec<&TrackedWindow> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
             .collect();
 
         if matching.is_empty() {
@@ -373,7 +523,7 @@ impl WindowTracker {
         let mut matching: Vec<&TrackedWindow> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
             .collect();
 
         if matching.is_empty() {
@@ -407,7 +557,7 @@ impl WindowTracker {
         let mut wins: Vec<&TrackedWindow> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
             .collect();
         wins.sort_by_key(|w| w.order);
         wins.into_iter()
@@ -427,7 +577,7 @@ impl WindowTracker {
         let mut wins: Vec<&TrackedWindow> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
             .collect();
         wins.sort_by_key(|w| w.order);
         wins.into_iter()
@@ -462,7 +612,7 @@ impl WindowTracker {
         let mut pids: Vec<u32> = self
             .windows
             .values()
-            .filter(|w| !w.skip_taskbar() && app.matches_app_id(&w.app_id))
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
             .filter_map(|w| w.pid)
             .collect();
         pids.sort_unstable();

@@ -19,7 +19,7 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Multi-monitor (Fix)** | Corregir el modo "Seguir al cursor" en KDE Plasma 6 / Wayland | Alta / Media | `v0.7` | ✅ Completado |
 | **Rendimiento / Stacks** | Optimizar la carga de Stacks en carpetas con imágenes pesadas (caché Freedesktop `~/.cache/thumbnails/` y decodificación asíncrona progresiva sin bloquear la UI) | Alta / Media | `v0.8` | ✅ Completado |
 | **Ventanas y Flujo** | Interruptor independiente para el efecto *Aero Peek* (`HighlightWindow`) en `dock-settings` (traducido a los 9 idiomas) | Media / Baja | `v0.8` | ✅ Completado |
-| **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por escritorio virtual actual (`org_kde_plasma_window_management`) | Media / Media | `v0.8` | ⏳ Pendiente |
+| **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por escritorio virtual actual (`org_kde_plasma_window_management`) | Media / Media | `v0.8` | ✅ Completado |
 | **Carpetas / Stacks** | Navegación por teclado con flechas y `Enter` en modos Cuadrícula y Lista (paridad con macOS) | Baja / Baja | `v0.8` | ⏳ Pendiente |
 | **Resiliencia Wayland** | Manejo robusto de suspensión/reanudación, reconexión tras reinicio de `kwin_wayland` y conexión/desconexión en caliente de monitores sin superficies huérfanas | Alta / Media | `v0.9` | ⏳ Pendiente |
 | **HiDPI / Escalado** | Auditoría y ajuste de nitidez (iconos, texto, bordes y *popovers*) con escalado fraccionario (`125%`, `150%`, `175%`) y configuraciones multi-monitor con escalas mixtas | Alta / Media | `v0.9` | ⏳ Pendiente |
