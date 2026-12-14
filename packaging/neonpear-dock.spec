@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        0.7.0
+Version:        0.8.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,12 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Mon Dec 14 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.8.0-1
+- Add optional virtual desktop window filtering (org_kde_plasma_virtual_desktop_management)
+- Add keyboard navigation (arrow keys, Enter, BackSpace, Escape) in Grid and List Stacks
+- Add asynchronous background thumbnail loading for folder Stacks
+- Polish Stack rendering with antialiased Fan edges, rounded image thumbnails, and subtle shadows
+
 * Wed Dec 09 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.7.0-1
 - Window previews on hover with live KWin ScreenShot2 thumbnails and close button
 - Native KWin Aero Peek (HighlightWindow) on preview hover keeping the dock visible

@@ -51,6 +51,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.8.0" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Optional virtual desktop window filtering via KDE Plasma virtual desktop protocol</li>
+          <li>Keyboard navigation (arrow keys, Enter, BackSpace, Escape) in Grid and List folder Stacks</li>
+          <li>Asynchronous background thumbnail loading in folder Stacks</li>
+          <li>Visual polish in Stacks: smooth antialiased Fan labels/thumbnails, rounded corners, and subtle shadows</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-09">
       <description>
         <ul>
