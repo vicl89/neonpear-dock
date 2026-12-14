@@ -7,6 +7,7 @@ use smithay_client_toolkit::data_device_manager::{
 use wayland_client::protocol::{
     wl_data_device, wl_data_device_manager::DndAction, wl_data_source,
 };
+mod stack_thumbs;
 mod blur;
 mod drag_ghost;
 
@@ -92,6 +93,11 @@ pub enum SystemEvent {
         window_id: u64,
         thumbnail: dock_core::preview::PreviewThumbnail,
     },
+    StackThumbnailReady {
+        generation: u64,
+        slot_idx: usize,
+        decoded: dock_render::icons::DecodedIcon,
+    },
 }
 
 enum DragTarget {
@@ -129,6 +135,8 @@ struct FanStackState {
     closing: bool,
     dirty: bool,
     anchor: Option<(f32, f32, u32, u32)>,
+    generation: u64,
+    pending_thumbs: Vec<(usize, dock_render::icons::DecodedIcon)>,
 }
 
 impl FanStackState {
@@ -299,6 +307,27 @@ struct DockApp {
 }
 
 impl DockApp {
+    fn dispatch_stack_thumbnails(
+        &self,
+        data: &dock_core::stack::FanStackData,
+        view_mode: dock_core::FolderViewMode,
+    ) -> u64 {
+        let items: Vec<(usize, String)> = data
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.needs_async_thumb)
+            .map(|(i, item)| (i, item.path.clone()))
+            .collect();
+        let base_px = match view_mode {
+            dock_core::FolderViewMode::List => 28.0_f32,
+            _ => self.config.icon_size,
+        };
+        let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+        let target_px = (base_px * scale).round().max(32.0) as u32;
+        stack_thumbs::request_stack_thumbnails(items, target_px, self.event_tx.clone())
+    }
+
     /// Construye la lista ordenada de las 3 zonas: Fijadas | Abiertas/Recientes | Papelera.
     fn build_entries(&mut self) -> Vec<DockEntry> {
         let mut out = Vec::new();
@@ -425,6 +454,7 @@ impl DockApp {
         // Liberar renderer antes de destruir la wl_surface anterior
         self.renderer = None;
         self.fan_stack = None;
+            stack_thumbs::cancel_pending();
         self.window_preview = None;
         self.preview_hover_idx = None;
         self.preview_open_deadline = None;
@@ -1472,6 +1502,7 @@ impl DockApp {
         }
         if fan_close_done {
             self.fan_stack = None;
+            stack_thumbs::cancel_pending();
                     self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
                     self.layer_surface.commit();
             self.sync_canvas_size();
@@ -1683,6 +1714,11 @@ impl DockApp {
                             fs.dirty = false;
                         }
                         fs.layout = StackLayout::Fan(fan_layout);
+                    }
+                }
+                if !fs.pending_thumbs.is_empty() {
+                    for (slot_idx, decoded) in fs.pending_thumbs.drain(..) {
+                        renderer.update_stack_slot_icon(slot_idx, &decoded);
                     }
                 }
             } else {
@@ -2287,6 +2323,7 @@ impl PointerHandler for DockApp {
                 PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
                     if self.fan_stack.is_some() {
                         self.fan_stack = None;
+            stack_thumbs::cancel_pending();
                     self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
                     self.layer_surface.commit();
                     }
@@ -2355,6 +2392,17 @@ impl PointerHandler for DockApp {
                             fs.nav_stack.pop();
                             if let Some(prev_path) = fs.nav_stack.last().cloned() {
                                 fs.data = dock_core::stack::build_folder_stack_data_sorted(&prev_path, max_items, fs.sort_order);
+                                let items: Vec<(usize, String)> = fs.data.items.iter().enumerate()
+                                    .filter(|(_, it)| it.needs_async_thumb)
+                                    .map(|(i, it)| (i, it.path.clone()))
+                                    .collect();
+                                let base_px = match fs.view_mode {
+                                    dock_core::FolderViewMode::List => 28.0_f32,
+                                    _ => self.config.icon_size,
+                                };
+                                let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                                fs.generation = stack_thumbs::request_stack_thumbnails(items, (base_px * scale).round().max(32.0) as u32, self.event_tx.clone());
+                                fs.pending_thumbs.clear();
                                 fs.hovered_slot = None;
                                 fs.hover_more = false;
                                 fs.hover_back = false;
@@ -2372,6 +2420,17 @@ impl PointerHandler for DockApp {
                                 {
                                     fs.nav_stack.push(item.path.clone());
                                     fs.data = dock_core::stack::build_folder_stack_data_sorted(&item.path, max_items, fs.sort_order);
+                                    let items: Vec<(usize, String)> = fs.data.items.iter().enumerate()
+                                        .filter(|(_, it)| it.needs_async_thumb)
+                                        .map(|(i, it)| (i, it.path.clone()))
+                                        .collect();
+                                    let base_px = match fs.view_mode {
+                                        dock_core::FolderViewMode::List => 28.0_f32,
+                                        _ => self.config.icon_size,
+                                    };
+                                    let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                                    fs.generation = stack_thumbs::request_stack_thumbnails(items, (base_px * scale).round().max(32.0) as u32, self.event_tx.clone());
+                                    fs.pending_thumbs.clear();
                                     fs.hovered_slot = None;
                                     fs.hover_more = false;
                                     fs.hover_back = false;
@@ -2578,6 +2637,7 @@ impl PointerHandler for DockApp {
                                     if self.config.pinned_folders.len() != before {
                                         if self.fan_stack.as_ref().is_some_and(|fs| fs.data.folder_path == folder_path) {
                                             self.fan_stack = None;
+            stack_thumbs::cancel_pending();
                     self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
                     self.layer_surface.commit();
                                         }
@@ -2697,6 +2757,7 @@ impl PointerHandler for DockApp {
                                         let root_path = data.folder_path.clone();
                                         self.layer_surface.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
                                         self.layer_surface.commit();
+                                        let generation = self.dispatch_stack_thumbnails(&data, resolved_mode);
                                         self.fan_stack = Some(FanStackState {
                                             entry_idx: idx,
                                             view_mode: resolved_mode,
@@ -2711,6 +2772,8 @@ impl PointerHandler for DockApp {
                                             closing: false,
                                             dirty: true,
                                             anchor: None,
+                                            generation,
+                                            pending_thumbs: Vec::new(),
                                         });
                                         self.sync_canvas_size();
                                         self.hide_deadline = None;
@@ -2992,42 +3055,268 @@ impl KeyboardHandler for DockApp {
     fn press_key(
         &mut self,
         _: &Connection,
-        qh: &QueueHandle<Self>,
+        _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
         event: KeyEvent,
     ) {
         let mut redraw = false;
         if let Some(ref mut fs) = self.fan_stack {
-            if event.keysym == Keysym::BackSpace && fs.can_go_back() {
-                let max_items = match fs.view_mode {
-                    dock_core::FolderViewMode::Grid => 24,
-                    dock_core::FolderViewMode::List => 16,
-                    _ => 8,
-                };
-                fs.nav_stack.pop();
-                if let Some(prev_path) = fs.nav_stack.last().cloned() {
-                    fs.data = dock_core::stack::build_folder_stack_data_sorted(
-                        &prev_path,
-                        max_items,
-                        fs.sort_order,
-                    );
-                    fs.hovered_slot = None;
-                    fs.hover_more = false;
-                    fs.hover_back = false;
+            let max_items = match fs.view_mode {
+                dock_core::FolderViewMode::Grid => 24,
+                dock_core::FolderViewMode::List => 16,
+                _ => 8,
+            };
+            let is_grid = matches!(fs.layout, StackLayout::Grid(_));
+            let is_list = matches!(fs.layout, StackLayout::List(_));
+            let count = fs.data.items.len();
+            let can_back = fs.can_go_back();
+            let cols = if let StackLayout::Grid(ref gl) = fs.layout {
+                if let Some(first) = gl.slots.first() {
+                    let y0 = first.cell_rect[1];
+                    gl.slots
+                        .iter()
+                        .take_while(|slot| (slot.cell_rect[1] - y0).abs() < 1.0)
+                        .count()
+                        .max(1)
+                } else {
+                    1
+                }
+            } else {
+                1
+            };
+
+            let mut navigate_to: Option<(String, bool)> = None; // (path, push)
+
+            match event.keysym {
+                Keysym::Escape => {
+                    fs.closing = true;
                     fs.dirty = true;
                     redraw = true;
                 }
-            } else if event.keysym == Keysym::Escape {
-                fs.closing = true;
+                Keysym::BackSpace if can_back => {
+                    fs.nav_stack.pop();
+                    if let Some(prev_path) = fs.nav_stack.last().cloned() {
+                        navigate_to = Some((prev_path, false));
+                    }
+                }
+                Keysym::Left if is_list && can_back => {
+                    fs.nav_stack.pop();
+                    if let Some(prev_path) = fs.nav_stack.last().cloned() {
+                        navigate_to = Some((prev_path, false));
+                    }
+                }
+                Keysym::Right if is_list => {
+                    if let Some(idx) = fs.hovered_slot {
+                        if let Some(item) = fs.data.items.get(idx) {
+                            if item.is_dir {
+                                navigate_to = Some((item.path.clone(), true));
+                            }
+                        }
+                    }
+                }
+                Keysym::Down if is_list || is_grid => {
+                    if fs.hover_back {
+                        fs.hover_back = false;
+                        if count > 0 {
+                            fs.hovered_slot = Some(0);
+                            fs.hover_more = false;
+                        } else {
+                            fs.hovered_slot = None;
+                            fs.hover_more = true;
+                        }
+                    } else if let Some(i) = fs.hovered_slot {
+                        let step = if is_grid { cols } else { 1 };
+                        if i + step < count {
+                            fs.hovered_slot = Some(i + step);
+                            fs.hover_more = false;
+                        } else {
+                            fs.hovered_slot = None;
+                            fs.hover_more = true;
+                        }
+                    } else if fs.hover_more {
+                        fs.hover_more = false;
+                        if can_back {
+                            fs.hover_back = true;
+                            fs.hovered_slot = None;
+                        } else if count > 0 {
+                            fs.hovered_slot = Some(0);
+                        } else {
+                            fs.hover_more = true;
+                        }
+                    } else if count > 0 {
+                        fs.hovered_slot = Some(0);
+                    } else {
+                        fs.hover_more = true;
+                    }
+                    fs.dirty = true;
+                    redraw = true;
+                }
+                Keysym::Up if is_list || is_grid => {
+                    if fs.hover_more {
+                        fs.hover_more = false;
+                        if count > 0 {
+                            fs.hovered_slot = Some(count - 1);
+                        } else if can_back {
+                            fs.hover_back = true;
+                        } else {
+                            fs.hover_more = true;
+                        }
+                    } else if let Some(i) = fs.hovered_slot {
+                        let step = if is_grid { cols } else { 1 };
+                        if i >= step {
+                            fs.hovered_slot = Some(i - step);
+                        } else if can_back {
+                            fs.hovered_slot = None;
+                            fs.hover_back = true;
+                        } else {
+                            fs.hovered_slot = None;
+                            fs.hover_more = true;
+                        }
+                    } else if fs.hover_back {
+                        fs.hover_back = false;
+                        fs.hover_more = true;
+                    } else if count > 0 {
+                        fs.hovered_slot = Some(count - 1);
+                    } else {
+                        fs.hover_more = true;
+                    }
+                    fs.dirty = true;
+                    redraw = true;
+                }
+                Keysym::Right if is_grid => {
+                    if fs.hover_back {
+                        fs.hover_back = false;
+                        if count > 0 {
+                            fs.hovered_slot = Some(0);
+                        } else {
+                            fs.hover_more = true;
+                        }
+                    } else if let Some(i) = fs.hovered_slot {
+                        if i + 1 < count {
+                            fs.hovered_slot = Some(i + 1);
+                        } else {
+                            fs.hovered_slot = None;
+                            fs.hover_more = true;
+                        }
+                    } else if fs.hover_more {
+                        fs.hover_more = false;
+                        if count > 0 {
+                            fs.hovered_slot = Some(0);
+                        } else {
+                            fs.hover_more = true;
+                        }
+                    } else if count > 0 {
+                        fs.hovered_slot = Some(0);
+                    } else {
+                        fs.hover_more = true;
+                    }
+                    fs.dirty = true;
+                    redraw = true;
+                }
+                Keysym::Left if is_grid => {
+                    if fs.hover_more {
+                        fs.hover_more = false;
+                        if count > 0 {
+                            fs.hovered_slot = Some(count - 1);
+                        } else if can_back {
+                            fs.hover_back = true;
+                        } else {
+                            fs.hover_more = true;
+                        }
+                    } else if let Some(i) = fs.hovered_slot {
+                        if i > 0 {
+                            fs.hovered_slot = Some(i - 1);
+                        } else if can_back {
+                            fs.hovered_slot = None;
+                            fs.hover_back = true;
+                        } else {
+                            fs.hovered_slot = None;
+                            fs.hover_more = true;
+                        }
+                    } else if fs.hover_back {
+                        fs.hover_back = false;
+                        fs.hover_more = true;
+                    } else if count > 0 {
+                        fs.hovered_slot = Some(count - 1);
+                    } else {
+                        fs.hover_more = true;
+                    }
+                    fs.dirty = true;
+                    redraw = true;
+                }
+                Keysym::Return | Keysym::KP_Enter if is_list || is_grid => {
+                    if fs.hover_back && can_back {
+                        fs.nav_stack.pop();
+                        if let Some(prev_path) = fs.nav_stack.last().cloned() {
+                            navigate_to = Some((prev_path, false));
+                        }
+                    } else if fs.hover_more {
+                        let _ = std::process::Command::new("xdg-open")
+                            .arg(&fs.data.folder_path)
+                            .spawn();
+                        fs.closing = true;
+                        fs.dirty = true;
+                        redraw = true;
+                    } else if let Some(slot_idx) = fs.hovered_slot {
+                        if let Some(item) = fs.data.items.get(slot_idx).cloned() {
+                            if item.is_dir {
+                                navigate_to = Some((item.path, true));
+                            } else {
+                                let _ = std::process::Command::new("xdg-open")
+                                    .arg(&item.path)
+                                    .spawn();
+                                fs.closing = true;
+                                fs.dirty = true;
+                                redraw = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if let Some((target_path, push)) = navigate_to {
+                if push {
+                    fs.nav_stack.push(target_path.clone());
+                }
+                fs.data = dock_core::stack::build_folder_stack_data_sorted(
+                    &target_path,
+                    max_items,
+                    fs.sort_order,
+                );
+                let items: Vec<(usize, String)> = fs
+                    .data
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, it)| it.needs_async_thumb)
+                    .map(|(i, it)| (i, it.path.clone()))
+                    .collect();
+                let base_px = match fs.view_mode {
+                    dock_core::FolderViewMode::List => 28.0_f32,
+                    _ => self.config.icon_size,
+                };
+                let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                fs.generation = stack_thumbs::request_stack_thumbnails(
+                    items,
+                    (base_px * scale).round().max(32.0) as u32,
+                    self.event_tx.clone(),
+                );
+                fs.pending_thumbs.clear();
+                fs.hovered_slot = if fs.data.items.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                };
+                fs.hover_more = false;
+                fs.hover_back = false;
                 fs.dirty = true;
                 redraw = true;
             }
         }
         if redraw {
-            let surf = self.layer_surface.wl_surface();
-            surf.frame(qh, surf.clone());
-            self.layer_surface.commit();
+            self.request_redraw();
         }
     }
 
@@ -3524,6 +3813,18 @@ pub fn run_wayland_loop(
                             if wp.windows.iter().any(|w| w.id == window_id) {
                                 wp.thumbnails.insert(window_id, thumbnail);
                                 wp.dirty = true;
+                                state.request_redraw();
+                            }
+                        }
+                    }
+                    SystemEvent::StackThumbnailReady {
+                        generation,
+                        slot_idx,
+                        decoded,
+                    } => {
+                        if let Some(ref mut fs) = state.fan_stack {
+                            if fs.generation == generation {
+                                fs.pending_thumbs.push((slot_idx, decoded));
                                 state.request_redraw();
                             }
                         }
