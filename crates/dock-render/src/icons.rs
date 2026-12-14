@@ -4,6 +4,7 @@ use std::path::Path;
 use image::imageops::FilterType;
 
 /// Imagen decodificada lista para subirse como textura RGBA8 con alfa premultiplicado.
+#[derive(Debug, Clone)]
 pub struct DecodedIcon {
     pub width: u32,
     pub height: u32,
@@ -65,7 +66,12 @@ fn decode_svg(path: &Path, target_px: u32) -> Option<DecodedIcon> {
 
 fn decode_raster(path: &Path, target_px: u32) -> Option<DecodedIcon> {
     let img = image::open(path).ok()?;
-    let resized = img.resize(target_px, target_px, FilterType::Lanczos3).to_rgba8();
+    let filter = if img.width().max(img.height()) > target_px.saturating_mul(2) {
+        FilterType::Triangle
+    } else {
+        FilterType::Lanczos3
+    };
+    let resized = img.resize(target_px, target_px, filter).to_rgba8();
 
     let mut canvas = vec![0u8; (target_px * target_px * 4) as usize];
     let offset_x = (target_px.saturating_sub(resized.width())) / 2;

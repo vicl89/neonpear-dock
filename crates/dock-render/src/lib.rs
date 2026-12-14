@@ -810,6 +810,20 @@ impl DockRenderer {
     }
 
     /// Oculta el Fan Stack actual.
+    /// Reemplaza en caliente la textura de un slot del Stack activo tras decodificar en segundo plano.
+    pub fn update_stack_slot_icon(
+        &mut self,
+        slot_idx: usize,
+        decoded: &icons::DecodedIcon,
+    ) -> bool {
+        self.stack_pipeline
+            .update_slot_icon(&self.device, &self.queue, slot_idx, decoded)
+    }
+
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
+    }
+
     pub fn clear_fan_stack(&mut self) {
         self.fan_stack_opacity = 0.0;
         self.stack_pipeline.clear();

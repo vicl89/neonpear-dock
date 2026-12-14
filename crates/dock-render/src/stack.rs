@@ -957,6 +957,77 @@ impl FanStackPipeline {
         self.visible = opacity > 0.001;
     }
 
+
+    /// Reemplaza en caliente la textura de un icono ya horneado conservando su uniform_buffer.
+    pub fn update_slot_icon(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot_idx: usize,
+        decoded: &crate::icons::DecodedIcon,
+    ) -> bool {
+        let Some(slot) = self.baked_slots.get_mut(slot_idx) else {
+            return false;
+        };
+        let w = decoded.width.max(1);
+        let h = decoded.height.max(1);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("stack_async_thumb_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::ImageCopyTexture {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &decoded.rgba_premul,
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * w),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("stack_async_thumb_bg"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: slot.icon.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        slot.icon._texture = texture;
+        slot.icon.bind_group = bind_group;
+        true
+    }
+
     pub fn clear(&mut self) {
         if !self.visible && self.baked_key.is_none() {
             return;
