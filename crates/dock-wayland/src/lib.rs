@@ -1037,9 +1037,10 @@ impl DockApp {
     }
 
     fn set_window_peek(&mut self, uuid: Option<String>) {
-        if self.peeked_uuid != uuid {
-            self.peeked_uuid = uuid.clone();
-            screenshot::highlight_windows(uuid.into_iter().collect());
+        let effective = if self.config.aero_peek { uuid } else { None };
+        if self.peeked_uuid != effective {
+            self.peeked_uuid = effective.clone();
+            screenshot::highlight_windows(effective.into_iter().collect());
         }
     }
 

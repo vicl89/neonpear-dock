@@ -90,6 +90,7 @@ pub struct DockConfig {
     pub dim_minimized: bool,
     pub show_tooltips: bool,
     pub show_window_previews: bool,
+    pub aero_peek: bool,
     pub hide_mode: HideMode,
     /// Opción heredada para compatibilidad con configuraciones previas.
     pub auto_hide: bool,
@@ -136,6 +137,7 @@ impl Default for DockConfig {
             dim_minimized: true,
             show_tooltips: true,
             show_window_previews: true,
+            aero_peek: true,
             hide_mode: HideMode::DodgeWindows,
             auto_hide: false,
             auto_hide_delay_ms: 450,

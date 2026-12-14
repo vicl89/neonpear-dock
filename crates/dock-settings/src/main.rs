@@ -832,6 +832,13 @@ impl eframe::App for SettingsApp {
                                             self.dirty = true;
                                         }
                                     }
+                                    ui.add_enabled_ui(self.config.show_window_previews, |ui| {
+                                        ui.indent("aero_peek_indent", |ui| {
+                                            if ui.checkbox(&mut self.config.aero_peek, t.aero_peek).changed() {
+                                                self.dirty = true;
+                                            }
+                                        });
+                                    });
                                 });
 
                                 form_card(&mut cols[1], t.sec_dock_sections, |ui| {
