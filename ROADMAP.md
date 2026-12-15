@@ -21,14 +21,16 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Ventanas y Flujo** | Interruptor independiente para el efecto *Aero Peek* (`HighlightWindow`) en `dock-settings` (traducido a los 9 idiomas) | Media / Baja | `v0.8` | ✅ Completado |
 | **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por escritorio virtual actual (`org_kde_plasma_window_management`) | Media / Media | `v0.8` | ✅ Completado |
 | **Carpetas / Stacks** | Navegación por teclado con flechas y `Enter` en modos Cuadrícula y Lista (paridad con macOS) | Baja / Baja | `v0.8` | ✅ Completado |
-| **Resiliencia Wayland** | Manejo robusto de suspensión/reanudación, reconexión tras reinicio de `kwin_wayland` y conexión/desconexión en caliente de monitores sin superficies huérfanas | Alta / Media | `v0.9` | ⏳ Pendiente |
-| **HiDPI / Escalado** | Auditoría y ajuste de nitidez (iconos, texto, bordes y *popovers*) con escalado fraccionario (`125%`, `150%`, `175%`) y configuraciones multi-monitor con escalas mixtas | Alta / Media | `v0.9` | ⏳ Pendiente |
-| **Memoria y GPU** | Perfilado de sesiones largas (ciclos de Stacks, vistas previas, cambios de tema y monitor) para garantizar RAM plana y cero fugas de texturas `wgpu` | Alta / Baja | `v0.9` | ⏳ Pendiente |
-| **Configuración** | Congelar el esquema de `config.toml` para `v1.0.0`, limpiar campos heredados manteniendo retrocompatibilidad y sumar pruebas automatizadas de migración | Media / Baja | `v0.9` | ⏳ Pendiente |
-| **Empaquetado y CI** | Validación automática en CI (`appstreamcli validate` y `desktop-file-validate`), revisión de los 9 idiomas en `dock-settings` y actualización de capturas/GIFs en `README.md` | Media / Baja | `v0.9` | ⏳ Pendiente |
+| **Resiliencia Wayland** | Supervivencia ante *hotplug* de monitores, recuperación al cierre de `layer_surface` sin matar el daemon y filtrado por superficie en `scale_factor`/`surface_enter` | Alta / Media | `v0.9` | ✅ Completado |
+| **HiDPI / Escalado** | Escalado fraccionario nativo (`125%`, `150%`, `175%`) mediante `wp_fractional_scale_v1` y `wp_viewporter` con respaldo entero automático | Alta / Media | `v0.9` | ✅ Completado |
+| **Memoria y GPU** | Caché GPU de íconos acotada (128 texturas), liberación inmediata de texturas de menú/fuentes y 0 *wakeups* de CPU en reposo (RAM/VRAM planas verificadas) | Alta / Baja | `v0.9` | ✅ Completado |
+| **Configuración** | Esquema `config_version = 1` congelado, migración automática de `auto_hide`, saneamiento de rangos y pruebas unitarias de migración | Media / Baja | `v0.9` | ✅ Completado |
+| **Empaquetado y CI** | Validación automática en CI (`appstreamcli validate`, `desktop-file-validate`) y pruebas de cobertura en los 9 idiomas de `dock-settings` | Media / Baja | `v0.9` | ✅ Completado |
 | **Modularización** | Dividir los 4 archivos más extensos (`dock-wayland/src/lib.rs`, `dock-core/src/physics.rs`, `dock-render/src/stack.rs` y `dock-settings/src/main.rs`) en submódulos cohesivos sin cambiar comportamiento | Alta / Media | `v1.0` | ⏳ Pendiente |
 | **Auditoría de código** | Eliminar `unwrap()` y `expect()` evitables en rutas críticas (IPC, D-Bus, Wayland, `.desktop`) y aplicar revisión selectiva con `clippy::pedantic` | Alta / Baja | `v1.0` | ⏳ Pendiente |
 | **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` (migración de `config.toml`, ordenación e i18n) | Media / Baja | `v1.0` | ⏳ Pendiente |
+| **Rendimiento GPU** | Evaluar `wgpu::MemoryHints::MemoryUsage` en `DeviceDescriptor` para reducir la reserva inicial de memoria GTT | Baja / Baja | `v1.0` | ⏳ Pendiente |
+| **Documentación** | Actualizar capturas/GIFs de `README.md` con las novedades de `v0.7`–`v0.9` y preparar las notas finales de `v1.0.0` | Baja / Baja | `v1.0` | ⏳ Pendiente |
 
 ## Fuera de alcance (Descartado)
 

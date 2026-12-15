@@ -59,17 +59,23 @@ Para el detalle cronológico completo, consulta [CHANGELOG.md](CHANGELOG.md).
 
 ## Hoja de ruta
 
-El plan de desarrollo hacia `v1.0.0` (priorizando rendimiento nativo en Wayland y bajo consumo de RAM) se encuentra detallado en [ROADMAP.md](ROADMAP.md). Entre las próximas funciones destacan:
+El plan completo desde `v0.6.0` hasta `v1.0.0` se encuentra en [ROADMAP.md](ROADMAP.md). Con `v0.9.0` ya publicada (HiDPI fraccional nativo, resiliencia multi-monitor, esquema `config.toml` v1 congelado y 0 *wakeups* en reposo), el cierre hacia **`v1.0.0`** se enfoca en:
 
-* **Rendimiento (`v0.6`):** carga exclusiva de la tipografía activa del sistema al arranque (sin escaneo completo de fuentes).
-* **GUI y Ajustes (`v0.6`):** adopción del tamaño de fuente del sistema, mejor aprovechamiento del espacio horizontal en la ventana de ajustes e ícono SVG adaptativo por luminancia para la flecha en Abanico/Cuadrícula.
-* **Interacción y Stacks (`v0.6`):** quitar accesos arrastrándolos fuera del dock, navegación dentro de subcarpetas y ordenamiento de archivos.
-* **Multi-monitor (`v0.6`):** selector de monitor o modo "seguir al cursor".
-* **Ventanas (`v0.7`):** vista previa de ventanas abiertas al pasar el cursor.
+- **Modularización (`v1.0`):** dividir los módulos más extensos (`dock-wayland`, `physics`, `stack`, `dock-settings`) en submódulos cohesivos sin cambiar comportamiento.
+- **Auditoría de código (`v1.0`):** eliminar `unwrap()`/`expect()` evitables en rutas críticas (IPC, D-Bus, Wayland, `.desktop`) y revisión selectiva con `clippy::pedantic`.
+- **Dependencias, pruebas y GPU (`v1.0`):** podar *features* innecesarias en `Cargo.toml`, ampliar tests en `dock-core` y evaluar `wgpu::MemoryHints::MemoryUsage` para recortar GTT.
+- **Documentación (`v1.0`):** actualizar capturas/GIFs del proyecto para el lanzamiento estable.
 
 ## Instalación en Fedora
 
-Descarga el paquete `.rpm` más reciente desde la sección de [Releases](https://github.com/vicl89/neonpear-dock/releases) e instálalo con `dnf`:
+La forma recomendada es habilitar el repositorio **Fedora COPR**:
+
+```bash
+sudo dnf copr enable vicl89/neonpear-dock
+sudo dnf install neonpear-dock
+```
+
+También puedes descargar el paquete `.rpm` más reciente desde [Releases](https://github.com/vicl89/neonpear-dock/releases) e instalarlo manualmente:
 
 ```bash
 sudo dnf install -y ./neonpear-dock-*.rpm
