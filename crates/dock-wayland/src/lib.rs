@@ -293,6 +293,7 @@ struct DockApp {
     requested_width: u32,
     requested_height: u32,
     scale_factor: u32,
+    surface_needs_recreate: bool,
     theme: ThemeTransition,
     hide_deadline: Option<Instant>,
     menu_leave_deadline: Option<Instant>,
@@ -493,6 +494,8 @@ impl DockApp {
             layer_surface.wl_surface(),
             &self.qh,
         );
+        self.frame_pending = false;
+        self.surface_needs_recreate = false;
         self.active_output = target_output.cloned();
         self.bound_monitor = bound_name;
         self.layer_surface = layer_surface;
@@ -1804,6 +1807,9 @@ impl CompositorHandler for DockApp {
         surface: &wl_surface::WlSurface,
         new_factor: i32,
     ) {
+        if surface != self.layer_surface.wl_surface() {
+            return;
+        }
         let factor = new_factor.max(1) as u32;
         if factor == self.scale_factor {
             return;
@@ -1861,9 +1867,12 @@ impl CompositorHandler for DockApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
+        if surface != self.layer_surface.wl_surface() {
+            return;
+        }
         self.active_output = Some(output.clone());
         if self.evaluate_hide_state(DODGE_HIDE_DELAY_MS) {
             self.request_redraw();
@@ -1898,7 +1907,15 @@ impl OutputHandler for DockApp {
             })
             .unwrap_or(false);
 
-        if matches_preferred {
+        if self.surface_needs_recreate {
+            let bound = if matches_preferred {
+                self.config.monitor.clone().map(|m| m.trim().to_string())
+            } else {
+                None
+            };
+            tracing::info!("Monitor detectado tras desconexión; restaurando superficie del dock");
+            self.recreate_layer_surface(Some(&output), bound);
+        } else if matches_preferred {
             let pref = self.config.monitor.clone().map(|m| m.trim().to_string());
             if self.bound_monitor != pref {
                 self.recreate_layer_surface(Some(&output), pref);
@@ -1924,8 +1941,23 @@ impl OutputHandler for DockApp {
         }
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        if self.active_output.as_ref() == Some(&output) {
+        let was_active = self.active_output.as_ref() == Some(&output);
+        let destroyed_name = self.output_state.info(&output).and_then(|i| i.name);
+        let was_bound = self.bound_monitor.as_deref().is_some_and(|bound| {
+            destroyed_name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(bound))
+        });
+
+        if was_bound || was_active {
+            self.bound_monitor = None;
+        }
+        if was_active {
             self.active_output = None;
+            if let Some(fallback) = self.output_state.outputs().find(|o| o != &output) {
+                tracing::info!("Monitor activo desconectado; migrando dock a otro monitor");
+                self.recreate_layer_surface(Some(&fallback), None);
+            }
         }
         self.sync_edge_triggers();
     }
@@ -2859,7 +2891,25 @@ impl LayerShellHandler for DockApp {
                 .retain(|t| t.layer_surface.wl_surface() != layer.wl_surface());
             return;
         }
-        self.exit = true;
+        if layer.wl_surface() != self.layer_surface.wl_surface() {
+            return;
+        }
+        let fallback = self
+            .output_state
+            .outputs()
+            .find(|o| self.active_output.as_ref() != Some(o));
+        if let Some(target) = fallback {
+            tracing::warn!("Superficie layer cerrada por el compositor; migrando a monitor disponible");
+            self.recreate_layer_surface(Some(&target), None);
+            self.sync_edge_triggers();
+        } else {
+            tracing::warn!("Superficie layer cerrada sin monitores activos; esperando reconexión de salida");
+            self.renderer = None;
+            self.active_output = None;
+            self.bound_monitor = None;
+            self.frame_pending = false;
+            self.surface_needs_recreate = true;
+        }
     }
 
     fn configure(
@@ -3781,6 +3831,7 @@ pub fn run_wayland_loop(
         requested_width: canvas_w,
         requested_height: canvas_h,
         scale_factor: 1,
+        surface_needs_recreate: false,
         theme: ThemeTransition::default(),
         hide_deadline: initial_hide_deadline,
         menu_leave_deadline: None,
