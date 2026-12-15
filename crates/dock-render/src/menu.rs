@@ -220,6 +220,10 @@ impl MenuPipeline {
         }
     }
 
+    pub fn clear_cache(&mut self) {
+        self.cached = None;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -235,10 +239,12 @@ impl MenuPipeline {
         swash_cache: &mut SwashCache,
     ) -> bool {
         let Some(layout) = menu else {
+            self.cached = None;
             return false;
         };
 
         if layout.opacity <= 0.005 || layout.items.is_empty() {
+            self.cached = None;
             return false;
         }
 

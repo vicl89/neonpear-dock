@@ -142,6 +142,10 @@ impl TooltipPipeline {
         }
     }
 
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,

@@ -54,6 +54,8 @@ struct IconUniforms {
     opacity: f32,
 }
 
+const MAX_CACHED_ICON_TEXTURES: usize = 128;
+
 struct CachedIconTexture {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -644,6 +646,12 @@ impl DockRenderer {
             );
         }
 
+        if self.texture_cache.len() > MAX_CACHED_ICON_TEXTURES {
+            let active: std::collections::HashSet<&str> =
+                keys.iter().map(String::as_str).collect();
+            self.texture_cache.retain(|k, _| active.contains(k.as_str()));
+        }
+
         self.gpu_icons.clear();
         for cache_key in &keys {
             let Some(cached) = self.texture_cache.get(cache_key) else {
@@ -739,6 +747,10 @@ impl DockRenderer {
     pub fn reload_system_font(&mut self) {
         self.font_system = build_minimal_font_system();
         self.swash_cache = cosmic_text::SwashCache::new();
+        self.tooltip_pipeline.clear_cache();
+        self.badge_pipeline.clear_cache();
+        self.menu_pipeline.clear_cache();
+        self.stack_pipeline.reset_font_cache();
     }
 
     /// Actualiza y muestra la vista Cuadrícula (Grid) de una carpeta fijada.

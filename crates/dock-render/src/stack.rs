@@ -1060,6 +1060,11 @@ impl FanStackPipeline {
         true
     }
 
+    pub fn reset_font_cache(&mut self) {
+        self.swash_cache = SwashCache::new();
+        self.clear();
+    }
+
     pub fn clear(&mut self) {
         if !self.visible && self.baked_key.is_none() {
             return;

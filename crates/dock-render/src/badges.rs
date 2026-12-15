@@ -183,6 +183,10 @@ impl BadgePipeline {
         }
     }
 
+    pub fn clear_cache(&mut self) {
+        self.tex_cache.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
