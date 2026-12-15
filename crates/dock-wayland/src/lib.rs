@@ -51,6 +51,14 @@ use smithay_client_toolkit::{
         WaylandSurface,
     },
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport,
+    wp_viewporter::WpViewporter,
+};
 use wayland_client::{
     delegate_noop,
     globals::registry_queue_init,
@@ -292,8 +300,12 @@ struct DockApp {
     logical_height: u32,
     requested_width: u32,
     requested_height: u32,
-    scale_factor: u32,
+    scale_factor: f32,
     surface_needs_recreate: bool,
+    fractional_scale_manager: Option<WpFractionalScaleManagerV1>,
+    viewporter: Option<WpViewporter>,
+    fractional_scale: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     theme: ThemeTransition,
     hide_deadline: Option<Instant>,
     menu_leave_deadline: Option<Instant>,
@@ -452,8 +464,14 @@ impl DockApp {
 
     fn recreate_layer_surface(&mut self, target_output: Option<&wl_output::WlOutput>, bound_name: Option<String>) {
         tracing::info!(monitor = ?bound_name, "Recreando layer_surface para cambio de monitor");
-        // Liberar renderer antes de destruir la wl_surface anterior
+        // Liberar renderer y objetos de escalado antes de destruir la wl_surface anterior
         self.renderer = None;
+        if let Some(fs) = self.fractional_scale.take() {
+            fs.destroy();
+        }
+        if let Some(vp) = self.viewport.take() {
+            vp.destroy();
+        }
         self.fan_stack = None;
             stack_thumbs::cancel_pending();
         self.window_preview = None;
@@ -496,6 +514,10 @@ impl DockApp {
         );
         self.frame_pending = false;
         self.surface_needs_recreate = false;
+        if let (Some(mgr), Some(vp_mgr)) = (&self.fractional_scale_manager, &self.viewporter) {
+            self.fractional_scale = Some(mgr.get_fractional_scale(layer_surface.wl_surface(), &self.qh, ()));
+            self.viewport = Some(vp_mgr.get_viewport(layer_surface.wl_surface(), &self.qh, ()));
+        }
         self.active_output = target_output.cloned();
         self.bound_monitor = bound_name;
         self.layer_surface = layer_surface;
@@ -1472,7 +1494,49 @@ impl DockApp {
         } else {
             self.config.icon_size
         };
-        (base * self.scale_factor as f32).ceil() as u32
+        (base * self.scale_factor).ceil() as u32
+    }
+
+    fn physical_surface_size(&self) -> (u32, u32) {
+        let w = (self.logical_width as f32 * self.scale_factor)
+            .round()
+            .max(1.0) as u32;
+        let h = (self.logical_height as f32 * self.scale_factor)
+            .round()
+            .max(1.0) as u32;
+        (w, h)
+    }
+
+    fn apply_surface_scale_and_viewport(&self, surface: &wl_surface::WlSurface) {
+        if let Some(ref vp) = self.viewport {
+            surface.set_buffer_scale(1);
+            if self.logical_width > 0 && self.logical_height > 0 {
+                vp.set_destination(self.logical_width as i32, self.logical_height as i32);
+            }
+        } else {
+            surface.set_buffer_scale(self.scale_factor.round().max(1.0) as i32);
+        }
+    }
+
+    fn apply_scale_factor(&mut self, new_scale: f32) {
+        let clamped = new_scale.clamp(0.5, 4.0);
+        if (clamped - self.scale_factor).abs() < 0.001 {
+            return;
+        }
+        self.scale_factor = clamped;
+        let surface = self.layer_surface.wl_surface().clone();
+        self.apply_surface_scale_and_viewport(&surface);
+
+        if self.logical_width == 0 || self.logical_height == 0 {
+            return;
+        }
+        let (phys_w, phys_h) = self.physical_surface_size();
+        let icon_px = self.max_icon_phys_px();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.resize(phys_w, phys_h, self.scale_factor);
+            renderer.sync_icons(&self.entries, icon_px);
+            self.draw();
+        }
     }
 
     fn draw(&mut self) {
@@ -1810,23 +1874,10 @@ impl CompositorHandler for DockApp {
         if surface != self.layer_surface.wl_surface() {
             return;
         }
-        let factor = new_factor.max(1) as u32;
-        if factor == self.scale_factor {
+        if self.fractional_scale.is_some() && self.viewport.is_some() {
             return;
         }
-        self.scale_factor = factor;
-        surface.set_buffer_scale(factor as i32);
-
-        let icon_px = self.max_icon_phys_px();
-        if let Some(renderer) = &mut self.renderer {
-            renderer.resize(
-                self.logical_width * self.scale_factor,
-                self.logical_height * self.scale_factor,
-                self.scale_factor as f32,
-            );
-            renderer.sync_icons(&self.entries, icon_px);
-            self.draw();
-        }
+        self.apply_scale_factor(new_factor.max(1) as f32);
     }
 
     fn transform_changed(
@@ -2279,7 +2330,7 @@ impl PointerHandler for DockApp {
                                     self.active_output.as_ref(),
                                     icon_path.as_deref(),
                                     self.config.icon_size.round() as u32,
-                                    self.scale_factor,
+                                    self.scale_factor.ceil().max(1.0) as u32,
                                     out_x,
                                     out_y,
                                 );
@@ -2293,7 +2344,7 @@ impl PointerHandler for DockApp {
                                 self.active_output.as_ref(),
                                 icon_path.as_deref(),
                                 self.config.icon_size.round() as u32,
-                                self.scale_factor,
+                                self.scale_factor.ceil().max(1.0) as u32,
                                 out_x,
                                 out_y,
                             );
@@ -2905,6 +2956,12 @@ impl LayerShellHandler for DockApp {
         } else {
             tracing::warn!("Superficie layer cerrada sin monitores activos; esperando reconexión de salida");
             self.renderer = None;
+            if let Some(fs) = self.fractional_scale.take() {
+                fs.destroy();
+            }
+            if let Some(vp) = self.viewport.take() {
+                vp.destroy();
+            }
             self.active_output = None;
             self.bound_monitor = None;
             self.frame_pending = false;
@@ -2965,13 +3022,12 @@ impl LayerShellHandler for DockApp {
                 .adjust_cursor_for_resize(old_w, old_h, self.logical_width, self.logical_height);
         }
 
-        let phys_w = self.logical_width * self.scale_factor;
-        let phys_h = self.logical_height * self.scale_factor;
-        layer.wl_surface().set_buffer_scale(self.scale_factor as i32);
+        let (phys_w, phys_h) = self.physical_surface_size();
+        self.apply_surface_scale_and_viewport(layer.wl_surface());
 
         let icon_px = self.max_icon_phys_px();
         if let Some(renderer) = &mut self.renderer {
-            renderer.resize(phys_w, phys_h, self.scale_factor as f32);
+            renderer.resize(phys_w, phys_h, self.scale_factor);
             renderer.sync_icons(&self.entries, icon_px);
         } else {
             let display_ptr = self.conn.backend().display_ptr() as *mut c_void;
@@ -2982,7 +3038,7 @@ impl LayerShellHandler for DockApp {
                     surface_ptr,
                     phys_w,
                     phys_h,
-                    self.scale_factor as f32,
+                    self.scale_factor,
                 )
             } {
                 Ok(mut r) => {
@@ -3708,6 +3764,29 @@ delegate_noop!(DockApp: ignore ExtBackgroundEffectManagerV1);
 delegate_noop!(DockApp: ignore ExtBackgroundEffectSurfaceV1);
 delegate_noop!(DockApp: ignore OrgKdeKwinBlurManager);
 delegate_noop!(DockApp: ignore OrgKdeKwinBlur);
+delegate_noop!(DockApp: ignore WpFractionalScaleManagerV1);
+delegate_noop!(DockApp: ignore WpViewporter);
+delegate_noop!(DockApp: ignore WpViewport);
+
+impl wayland_client::Dispatch<WpFractionalScaleV1, ()> for DockApp {
+    fn event(
+        state: &mut Self,
+        proxy: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if state.fractional_scale.as_ref() != Some(proxy) {
+            return;
+        }
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let new_scale = (scale.max(60) as f32) / 120.0;
+            tracing::debug!(raw_scale = scale, scale = new_scale, "Escala fraccional preferida recibida");
+            state.apply_scale_factor(new_scale);
+        }
+    }
+}
 
 pub fn run_wayland_loop(
     config: DockConfig,
@@ -3725,6 +3804,12 @@ pub fn run_wayland_loop(
     let layer_shell = LayerShell::bind(&globals, &qh)?;
     let shm = Shm::bind(&globals, &qh)?;
     let seat_state = SeatState::new(&globals, &qh);
+    let fractional_scale_manager = globals
+        .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
+        .ok();
+    let viewporter = globals
+        .bind::<WpViewporter, _, _>(&qh, 1..=1, ())
+        .ok();
 
     let mut initial_entries: Vec<DockEntry> = pinned_apps
         .iter()
@@ -3772,6 +3857,16 @@ pub fn run_wayland_loop(
         &qh,
     );
     let window_tracker = WindowTracker::bind(&globals, &qh, config.current_desktop_only);
+    let (fractional_scale, viewport) = match (&fractional_scale_manager, &viewporter) {
+        (Some(mgr), Some(vp_mgr)) => {
+            tracing::info!("HiDPI fraccional (wp_fractional_scale_v1 + wp_viewport) activo");
+            (
+                Some(mgr.get_fractional_scale(layer_surface.wl_surface(), &qh, ())),
+                Some(vp_mgr.get_viewport(layer_surface.wl_surface(), &qh, ())),
+            )
+        }
+        _ => (None, None),
+    };
 
     layer_surface.commit();
 
@@ -3830,8 +3925,12 @@ pub fn run_wayland_loop(
         logical_height: canvas_h,
         requested_width: canvas_w,
         requested_height: canvas_h,
-        scale_factor: 1,
+        scale_factor: 1.0,
         surface_needs_recreate: false,
+        fractional_scale_manager,
+        viewporter,
+        fractional_scale,
+        viewport,
         theme: ThemeTransition::default(),
         hide_deadline: initial_hide_deadline,
         menu_leave_deadline: None,
