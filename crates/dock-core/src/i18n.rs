@@ -521,10 +521,106 @@ mod tests {
     #[test]
     fn all_languages_have_non_empty_menu_strings() {
         for &lang in Language::ALL {
-            let s = menu_strings(lang);
-            assert!(!s.open.is_empty());
-            assert!(!s.dock_settings.is_empty());
-            assert!(!s.add_spacer.is_empty());
+            let MenuStrings {
+                new_window,
+                open,
+                unpin,
+                pin,
+                remove_recent,
+                close,
+                force_quit,
+                remove_spacer,
+                open_launcher,
+                hide_launchpad,
+                show_launchpad,
+                open_trash,
+                open_drive,
+                back,
+                sort_name,
+                sort_date,
+                sort_type,
+                monitor_follow_cursor,
+                eject_drive,
+                unpin_folder,
+                view_auto,
+                view_fan,
+                view_grid,
+                view_list,
+                empty_folder,
+                fan_items_in_folder,
+                empty_trash,
+                dock_settings,
+                quit_dock,
+                disable_autohide,
+                enable_autohide,
+                disable_magnification,
+                enable_magnification,
+                hide_recent_apps,
+                show_recent_apps,
+                show_all_apps,
+                active_apps_only,
+                add_spacer,
+            } = menu_strings(lang);
+
+            let fields = [
+                ("new_window", new_window),
+                ("open", open),
+                ("unpin", unpin),
+                ("pin", pin),
+                ("remove_recent", remove_recent),
+                ("close", close),
+                ("force_quit", force_quit),
+                ("remove_spacer", remove_spacer),
+                ("open_launcher", open_launcher),
+                ("hide_launchpad", hide_launchpad),
+                ("show_launchpad", show_launchpad),
+                ("open_trash", open_trash),
+                ("open_drive", open_drive),
+                ("back", back),
+                ("sort_name", sort_name),
+                ("sort_date", sort_date),
+                ("sort_type", sort_type),
+                ("monitor_follow_cursor", monitor_follow_cursor),
+                ("eject_drive", eject_drive),
+                ("unpin_folder", unpin_folder),
+                ("view_auto", view_auto),
+                ("view_fan", view_fan),
+                ("view_grid", view_grid),
+                ("view_list", view_list),
+                ("empty_folder", empty_folder),
+                ("fan_items_in_folder", fan_items_in_folder),
+                ("empty_trash", empty_trash),
+                ("dock_settings", dock_settings),
+                ("quit_dock", quit_dock),
+                ("disable_autohide", disable_autohide),
+                ("enable_autohide", enable_autohide),
+                ("disable_magnification", disable_magnification),
+                ("enable_magnification", enable_magnification),
+                ("hide_recent_apps", hide_recent_apps),
+                ("show_recent_apps", show_recent_apps),
+                ("show_all_apps", show_all_apps),
+                ("active_apps_only", active_apps_only),
+                ("add_spacer", add_spacer),
+            ];
+
+            for (name, value) in fields {
+                assert!(
+                    !value.trim().is_empty(),
+                    "Campo vacío `{name}` en MenuStrings para {lang:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_languages_have_non_empty_native_names() {
+        for &lang in Language::ALL {
+            for &ui_lang in Language::ALL {
+                assert!(
+                    !lang.native_name(ui_lang).trim().is_empty(),
+                    "native_name vacío para {lang:?} con UI {ui_lang:?}"
+                );
+            }
         }
     }
 }

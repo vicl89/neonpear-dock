@@ -30,7 +30,9 @@ jobs:
             libxrandr-dev \
             libxi-dev \
             libgl1-mesa-dev \
-            libfontconfig1-dev
+            libfontconfig1-dev \
+            appstream \
+            desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -45,3 +47,8 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets
+
+      - name: Validate AppStream & Desktop files
+        run: |
+          appstreamcli validate --no-net packaging/*.metainfo.xml
+          desktop-file-validate packaging/*.desktop
