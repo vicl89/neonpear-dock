@@ -2,6 +2,25 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [0.9.0] - 2026-12-14
+### Añadido
+- **Soporte HiDPI fraccional nativo**: integración de `wp_fractional_scale_v1` y `wp_viewporter` para renderizado 1:1 en factores como 125 %, 150 % y 175 % sin reescalado borroso, con respaldo automático a escala entera.
+- **Esquema de configuración congelado (`config_version = 1`)**: migración automática de opciones heredadas (`auto_hide`), saneamiento de rangos en caliente y suite de pruebas de migración.
+- Validación automatizada en CI de archivos AppStream/desktop y cobertura de traducciones en los 9 idiomas soportados.
+
+### Corregido y mejorado
+- **Resiliencia Wayland y multi-monitor**: el daemon sobrevive al *hotplug* de monitores y cierres de superficie del compositor migrando automáticamente a otra salida disponible o esperando reconexión, filtrando eventos `scale_factor` y `surface_enter` por superficie.
+- **Optimización de memoria y GPU**: límite con poda en `texture_cache` (128 texturas), liberación inmediata de la textura del menú contextual al cerrarse, limpieza completa de cachés de glifos al cambiar la tipografía del sistema y cero *wakeups* de CPU en reposo.
+
+## [0.8.0] - 2026-12-14
+### Añadido
+- Filtrado opcional de ventanas por escritorio virtual mediante `org_kde_plasma_virtual_desktop_management`.
+- Navegación por teclado (flechas, Enter, Backspace, Escape) en carpetas fijadas (*Stacks*) en modo Cuadrícula y Lista.
+- Carga asíncrona de miniaturas en segundo plano para carpetas fijadas.
+
+### Corregido y mejorado
+- Pulido visual en *Stacks*: antialiasing en etiquetas y miniaturas de Abanico (*Fan*), esquinas redondeadas y sombras sutiles.
+
 ## [0.7.0] - 2026-12-09
 ### Añadido
 - **Vista previa de ventanas al pasar el cursor**: tarjetas interactivas con miniaturas en tiempo real vía `org.kde.KWin.ScreenShot2` (autorizado mediante `X-KDE-DBUS-Restricted-Interfaces` en el archivo `.desktop`), indicador de estado, clic para enfocar/restaurar y botón de cierre (`×`).

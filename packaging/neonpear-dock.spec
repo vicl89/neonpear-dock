@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        0.8.0
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,13 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Mon Dec 14 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.9.0-1
+- Add native fractional HiDPI scaling via wp_fractional_scale_v1 and wp_viewport
+- Improve Wayland resilience across output hotplug, layer close, and per-surface events
+- Freeze config.toml v1 schema with legacy auto_hide migration and range sanitization
+- Cap GPU icon texture cache, free closed menu textures, and flush font caches on reload
+- Add CI checks for AppStream/desktop metadata and 9-language translation coverage
+
 * Mon Dec 14 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.8.0-1
 - Add optional virtual desktop window filtering (org_kde_plasma_virtual_desktop_management)
 - Add keyboard navigation (arrow keys, Enter, BackSpace, Escape) in Grid and List Stacks
