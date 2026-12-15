@@ -906,11 +906,9 @@ impl DockApp {
             }
             ContextMenuAction::ToggleAutoHide => {
                 if self.config.hide_mode == dock_core::HideMode::None {
-                    self.config.hide_mode = dock_core::HideMode::DodgeWindows;
-                    self.config.auto_hide = true;
+                    self.config.hide_mode = dock_core::HideMode::AutoHide;
                 } else {
                     self.config.hide_mode = dock_core::HideMode::None;
-                    self.config.auto_hide = false;
                 }
                 self.config.save();
                 self.sync_dock_state();

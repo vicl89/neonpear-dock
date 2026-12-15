@@ -48,7 +48,7 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
             last_reload = Instant::now();
             if let Ok(raw) = fs::read_to_string(&config_path_cb) {
                 if !raw.trim().is_empty() {
-                    match toml::from_str::<DockConfig>(&raw) {
+                    match DockConfig::from_toml_str(&raw) {
                         Ok(cfg) => {
                             let _ = tx.send(SystemEvent::ConfigReloaded(cfg));
                         }

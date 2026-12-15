@@ -40,7 +40,6 @@ impl SettingsApp {
                 self.config.pinned_apps = on_disk.pinned_apps;
             }
             self.config.pinned_folders = on_disk.pinned_folders;
-            self.config.auto_hide = self.config.hide_mode == HideMode::AutoHide;
             self.config.save();
             sync_autostart_file(self.autostart);
             self.dirty = false;

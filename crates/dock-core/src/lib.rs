@@ -76,9 +76,19 @@ pub enum FolderSortOrder {
     Type,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+pub const CURRENT_CONFIG_VERSION: u32 = 1;
+
+#[derive(Debug, Deserialize, Default)]
+struct LegacyConfigHints {
+    config_version: Option<u32>,
+    hide_mode: Option<HideMode>,
+    auto_hide: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
+    pub config_version: u32,
     pub namespace: String,
     pub icon_size: f32,
     pub max_icon_size: f32,
@@ -92,8 +102,6 @@ pub struct DockConfig {
     pub show_window_previews: bool,
     pub aero_peek: bool,
     pub hide_mode: HideMode,
-    /// Opción heredada para compatibilidad con configuraciones previas.
-    pub auto_hide: bool,
     pub auto_hide_delay_ms: u64,
     pub active_apps_only: bool,
     pub current_desktop_only: bool,
@@ -102,11 +110,8 @@ pub struct DockConfig {
     pub show_launchpad: bool,
     pub show_trash: bool,
     pub show_mounted_drives: bool,
-    #[serde(default)]
     pub pinned_folders: Vec<String>,
-    #[serde(default)]
     pub folder_view_modes: std::collections::BTreeMap<String, FolderViewMode>,
-    #[serde(default)]
     pub folder_sort_orders: std::collections::BTreeMap<String, FolderSortOrder>,
     pub icon_spacing: f32,
     pub pill_padding_x: f32,
@@ -127,6 +132,7 @@ pub struct DockConfig {
 impl Default for DockConfig {
     fn default() -> Self {
         Self {
+            config_version: CURRENT_CONFIG_VERSION,
             namespace: "neonpear-dock".to_string(),
             icon_size: 48.0,
             max_icon_size: 76.0,
@@ -140,7 +146,6 @@ impl Default for DockConfig {
             show_window_previews: true,
             aero_peek: true,
             hide_mode: HideMode::DodgeWindows,
-            auto_hide: false,
             auto_hide_delay_ms: 450,
             active_apps_only: false,
             current_desktop_only: false,
@@ -181,15 +186,60 @@ impl DockConfig {
     }
 
     pub fn effective_hide_mode(&self) -> HideMode {
-        if self.auto_hide && self.hide_mode == HideMode::DodgeWindows {
-            HideMode::AutoHide
-        } else {
-            self.hide_mode
-        }
+        self.hide_mode
     }
 
     pub fn hiding_enabled(&self) -> bool {
         self.effective_hide_mode() != HideMode::None
+    }
+
+    /// Normaliza valores fuera de rango provenientes de ediciones manuales o versiones previas.
+    pub fn sanitize(&mut self) {
+        if self.namespace.trim().is_empty() {
+            self.namespace = "neonpear-dock".to_string();
+        }
+        self.icon_size = self.icon_size.clamp(24.0, 128.0);
+        self.max_icon_size = self.max_icon_size.clamp(self.icon_size, 192.0);
+        self.icon_spacing = self.icon_spacing.clamp(0.0, 48.0);
+        self.pill_padding_x = self.pill_padding_x.clamp(0.0, 64.0);
+        self.pill_padding_y = self.pill_padding_y.clamp(0.0, 64.0);
+        self.corner_radius = self.corner_radius.clamp(0.0, 64.0);
+        self.bottom_margin = self.bottom_margin.clamp(0, 128);
+        self.glass_opacity = self.glass_opacity.clamp(0.0, 1.0);
+        self.border_intensity = self.border_intensity.clamp(0.0, 2.0);
+        self.auto_hide_delay_ms = self.auto_hide_delay_ms.clamp(0, 5000);
+        self.max_recent_apps = self.max_recent_apps.clamp(0, 10);
+        if self.monitor.as_deref().is_some_and(|m| m.trim().is_empty()) {
+            self.monitor = None;
+        }
+    }
+
+    /// Parsea `config.toml` aplicando migraciones de esquema heredado y saneamiento.
+    /// Devuelve `(config, migrated)` donde `migrated` indica si conviene persistir el esquema actualizado.
+    pub fn from_toml_str_with_status(raw: &str) -> Result<(Self, bool), toml::de::Error> {
+        let hints: LegacyConfigHints = toml::from_str(raw)?;
+        let mut cfg: Self = toml::from_str(raw)?;
+
+        let source_version = hints.config_version.unwrap_or(0);
+        let mut migrated = source_version < CURRENT_CONFIG_VERSION;
+
+        if let Some(legacy_auto_hide) = hints.auto_hide {
+            migrated = true;
+            if legacy_auto_hide
+                && matches!(hints.hide_mode, None | Some(HideMode::DodgeWindows))
+            {
+                cfg.hide_mode = HideMode::AutoHide;
+            }
+        }
+
+        cfg.config_version = CURRENT_CONFIG_VERSION;
+        cfg.sanitize();
+        Ok((cfg, migrated))
+    }
+
+    /// Parsea `config.toml` aplicando migraciones y saneamiento.
+    pub fn from_toml_str(raw: &str) -> Result<Self, toml::de::Error> {
+        Self::from_toml_str_with_status(raw).map(|(cfg, _)| cfg)
     }
 
     pub fn load_or_create() -> Self {
@@ -198,8 +248,18 @@ impl DockConfig {
         };
 
         if let Ok(raw) = fs::read_to_string(&path) {
-            match toml::from_str::<Self>(&raw) {
-                Ok(cfg) => return cfg,
+            match Self::from_toml_str_with_status(&raw) {
+                Ok((cfg, migrated)) => {
+                    if migrated {
+                        tracing::info!(
+                            ?path,
+                            version = CURRENT_CONFIG_VERSION,
+                            "config.toml migrado al esquema actual"
+                        );
+                        cfg.save();
+                    }
+                    return cfg;
+                }
                 Err(err) => {
                     tracing::warn!(?path, "config.toml inválido ({err}); usando valores por defecto")
                 }
@@ -305,5 +365,136 @@ impl DockConfig {
 
     pub fn folder_view_mode(&self, path: &str) -> FolderViewMode {
         self.folder_view_modes.get(path).copied().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod config_migration_tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrip_preserves_schema_v1() {
+        let default_cfg = DockConfig::default();
+        let serialized = toml::to_string_pretty(&default_cfg).expect("serialización válida");
+
+        assert!(serialized.contains("config_version = 1"));
+        assert!(!serialized.lines().any(|l| l.starts_with("auto_hide =")));
+
+        let (parsed, migrated) =
+            DockConfig::from_toml_str_with_status(&serialized).expect("parseo válido");
+        assert!(!migrated);
+        assert_eq!(parsed, default_cfg);
+    }
+
+    #[test]
+    fn migrates_legacy_auto_hide_without_hide_mode() {
+        let raw = r#"
+auto_hide = true
+icon_size = 52.0
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(migrated);
+        assert_eq!(cfg.config_version, CURRENT_CONFIG_VERSION);
+        assert_eq!(cfg.hide_mode, HideMode::AutoHide);
+        assert_eq!(cfg.icon_size, 52.0);
+    }
+
+    #[test]
+    fn migrates_legacy_auto_hide_with_dodge_windows() {
+        let raw = r#"
+hide_mode = "dodge-windows"
+auto_hide = true
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(migrated);
+        assert_eq!(cfg.hide_mode, HideMode::AutoHide);
+    }
+
+    #[test]
+    fn preserves_explicit_hide_mode_none_with_legacy_auto_hide_false() {
+        let raw = r#"
+hide_mode = "none"
+auto_hide = false
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(migrated);
+        assert_eq!(cfg.hide_mode, HideMode::None);
+        assert!(!cfg.hiding_enabled());
+    }
+
+    #[test]
+    fn ignores_unknown_legacy_fields() {
+        let raw = r#"
+config_version = 1
+legacy_removed_option = "obsolete"
+icon_size = 56.0
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(!migrated);
+        assert_eq!(cfg.icon_size, 56.0);
+    }
+
+    #[test]
+    fn sanitizes_out_of_range_values() {
+        let raw = r#"
+config_version = 1
+namespace = "   "
+icon_size = 8.0
+max_icon_size = 12.0
+glass_opacity = 2.5
+border_intensity = -0.4
+monitor = ""
+"#;
+        let cfg = DockConfig::from_toml_str(raw).expect("parseo válido");
+        assert_eq!(cfg.namespace, "neonpear-dock");
+        assert_eq!(cfg.icon_size, 24.0);
+        assert_eq!(cfg.max_icon_size, 24.0);
+        assert_eq!(cfg.glass_opacity, 1.0);
+        assert_eq!(cfg.border_intensity, 0.0);
+        assert_eq!(cfg.monitor, None);
+    }
+
+    #[test]
+    fn migrates_v0_snapshot_preserving_user_preferences() {
+        let raw = r#"
+icon_size = 50.0
+max_icon_size = 80.0
+aero_peek = false
+current_desktop_only = true
+hide_mode = "dodge-active"
+position = "left"
+glass_theme = "custom"
+custom_tint = [49, 50, 68]
+language = "es"
+pinned_apps = ["kitty", "brave-browser"]
+pinned_folders = ["/home/fernando/Descargas"]
+
+[folder_view_modes]
+"/home/fernando/Descargas" = "grid"
+
+[folder_sort_orders]
+"/home/fernando/Descargas" = "name"
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(migrated);
+        assert_eq!(cfg.config_version, CURRENT_CONFIG_VERSION);
+        assert_eq!(cfg.icon_size, 50.0);
+        assert_eq!(cfg.max_icon_size, 80.0);
+        assert!(!cfg.aero_peek);
+        assert!(cfg.current_desktop_only);
+        assert_eq!(cfg.hide_mode, HideMode::DodgeActive);
+        assert_eq!(cfg.position, DockPosition::Left);
+        assert_eq!(cfg.glass_theme, GlassTheme::Custom);
+        assert_eq!(cfg.custom_tint, [49, 50, 68]);
+        assert_eq!(cfg.language, Language::Es);
+        assert_eq!(cfg.pinned_apps, vec!["kitty", "brave-browser"]);
+        assert_eq!(
+            cfg.folder_view_mode("/home/fernando/Descargas"),
+            FolderViewMode::Grid
+        );
+        assert_eq!(
+            cfg.folder_sort_order("/home/fernando/Descargas"),
+            FolderSortOrder::Name
+        );
     }
 }
