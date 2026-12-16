@@ -343,7 +343,7 @@ impl FanStackPipeline {
                 let ph = (slot.label_h * scale).ceil().max(12.0) as u32;
                 let tw = pw + fan_pad_u * 2;
                 let th = ph + fan_pad_u * 2;
-                let mut pm = Pixmap::new(tw, th).unwrap();
+                let Some(mut pm) = alloc_pixmap(tw, th) else { return; };
                 draw_pill_shadow(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
                 draw_pill(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
                 draw_text_centered(
@@ -372,7 +372,7 @@ impl FanStackPipeline {
             ) {
                 let d = (layout.more_button_radius * 2.0 * scale).ceil().max(24.0) as u32;
                 let cd = d + fan_pad_u * 2;
-                let mut cpm = Pixmap::new(cd, cd).unwrap();
+                let Some(mut cpm) = alloc_pixmap(cd, cd) else { return; };
                 draw_circle_shadow(&mut cpm, cd as f32 * 0.5, cd as f32 * 0.5, d as f32 * 0.48, scale);
                 draw_more_circle(&mut cpm, cd as f32 * 0.5, cd as f32 * 0.5, d as f32 * 0.48, is_dark, custom_tint);
                 self.more_circle = Some(self.upload_sprite(device, queue, cd, cd, cpm.data()));
@@ -381,7 +381,7 @@ impl FanStackPipeline {
                 let ph = (lh * scale).ceil().max(12.0) as u32;
                 let tw = pw + fan_pad_u * 2;
                 let th = ph + fan_pad_u * 2;
-                let mut lpm = Pixmap::new(tw, th).unwrap();
+                let Some(mut lpm) = alloc_pixmap(tw, th) else { return; };
                 draw_pill_shadow(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
                 draw_pill(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
                 draw_text_centered(
@@ -518,7 +518,7 @@ impl FanStackPipeline {
             let pad = 10.0_f32;
             let bg_w = ((bw + pad * 2.0) * scale).ceil().max(32.0) as u32;
             let bg_h = ((bh + pad * 2.0) * scale).ceil().max(32.0) as u32;
-            let mut bg_pm = Pixmap::new(bg_w, bg_h).unwrap();
+            let Some(mut bg_pm) = alloc_pixmap(bg_w, bg_h) else { return; };
             draw_grid_panel(
                 &mut bg_pm,
                 pad * scale,
@@ -556,7 +556,7 @@ impl FanStackPipeline {
             if let Some([_, _, brw, brh]) = layout.back_button_rect {
                 let bpw = (brw * scale).ceil().max(24.0) as u32;
                 let bph = (brh * scale).ceil().max(16.0) as u32;
-                let mut bpm = Pixmap::new(bpw, bph).unwrap();
+                let Some(mut bpm) = alloc_pixmap(bpw, bph) else { return; };
                 draw_back_arrow(&mut bpm, scale, text_color, 5.0);
                 draw_text_centered(
                     font_system,
@@ -593,7 +593,7 @@ impl FanStackPipeline {
 
                 let pw = (slot.label_rect[2] * scale).ceil().max(16.0) as u32;
                 let ph = (slot.label_rect[3] * scale).ceil().max(12.0) as u32;
-                let mut pm = Pixmap::new(pw, ph).unwrap();
+                let Some(mut pm) = alloc_pixmap(pw, ph) else { return; };
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
@@ -615,13 +615,13 @@ impl FanStackPipeline {
 
             // 3. Botón final "Abrir en gestor de archivos"
             let d = (layout.open_button_slot.icon_rect[2] * scale).ceil().max(24.0) as u32;
-            let mut cpm = Pixmap::new(d, d).unwrap();
+            let Some(mut cpm) = alloc_pixmap(d, d) else { return; };
             draw_more_circle(&mut cpm, d as f32 * 0.5, d as f32 * 0.5, d as f32 * 0.46, is_dark, custom_tint);
             self.more_circle = Some(self.upload_sprite(device, queue, d, d, cpm.data()));
 
             let pw = (layout.open_button_slot.label_rect[2] * scale).ceil().max(24.0) as u32;
             let ph = (layout.open_button_slot.label_rect[3] * scale).ceil().max(12.0) as u32;
-            let mut lpm = Pixmap::new(pw, ph).unwrap();
+            let Some(mut lpm) = alloc_pixmap(pw, ph) else { return; };
             draw_text_centered(
                 font_system,
                 &mut self.swash_cache,
@@ -760,7 +760,7 @@ impl FanStackPipeline {
             let pad = 10.0_f32;
             let bg_w = ((bw + pad * 2.0) * scale).ceil().max(32.0) as u32;
             let bg_h = ((bh + pad * 2.0) * scale).ceil().max(32.0) as u32;
-            let mut bg_pm = Pixmap::new(bg_w, bg_h).unwrap();
+            let Some(mut bg_pm) = alloc_pixmap(bg_w, bg_h) else { return; };
             draw_grid_panel(
                 &mut bg_pm,
                 pad * scale,
@@ -833,7 +833,7 @@ impl FanStackPipeline {
             if let Some([_, _, brw, brh]) = layout.back_row_rect {
                 let bpw = (brw * scale).ceil().max(24.0) as u32;
                 let bph = (brh * scale).ceil().max(16.0) as u32;
-                let mut bpm = Pixmap::new(bpw, bph).unwrap();
+                let Some(mut bpm) = alloc_pixmap(bpw, bph) else { return; };
                 draw_back_arrow(&mut bpm, scale, text_color, 8.0);
                 draw_text_centered(
                     font_system,
@@ -870,7 +870,7 @@ impl FanStackPipeline {
 
                 let pw = (slot.label_rect[2] * scale).ceil().max(16.0) as u32;
                 let ph = (slot.label_rect[3] * scale).ceil().max(12.0) as u32;
-                let mut pm = Pixmap::new(pw, ph).unwrap();
+                let Some(mut pm) = alloc_pixmap(pw, ph) else { return; };
                 let display_name = truncate_single_line(&item.name, if item.is_dir { 26 } else { 32 });
                 let right_reserve = if item.is_dir { 22.0 * scale } else { 8.0 * scale };
                 draw_text_centered(
@@ -899,7 +899,7 @@ impl FanStackPipeline {
             self.more_circle = None;
             let pw = (layout.open_row_rect[2] * scale).ceil().max(24.0) as u32;
             let ph = (layout.open_row_rect[3] * scale).ceil().max(12.0) as u32;
-            let mut lpm = Pixmap::new(pw, ph).unwrap();
+            let Some(mut lpm) = alloc_pixmap(pw, ph) else { return; };
             draw_text_centered(
                 font_system,
                 &mut self.swash_cache,
@@ -1668,4 +1668,14 @@ fn draw_circle_shadow(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, scale: f32)
             pixmap.fill_path(&circle, &sp, FillRule::Winding, Transform::identity(), None);
         }
     }
+}
+
+fn alloc_pixmap(w: u32, h: u32) -> Option<Pixmap> {
+    let w = w.clamp(1, 8192);
+    let h = h.clamp(1, 8192);
+    let pm = Pixmap::new(w, h);
+    if pm.is_none() {
+        tracing::warn!(w, h, "No se pudo asignar Pixmap para stack");
+    }
+    pm
 }

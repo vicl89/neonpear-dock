@@ -94,10 +94,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dnd_tx = theme_tx.clone();
 
     std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("No se pudo iniciar Tokio para D-Bus");
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(err) => {
+                tracing::error!("No se pudo iniciar Tokio para D-Bus: {err}");
+                return;
+            }
+        };
 
         if let Err(err) = rt.block_on(watch_plasma_color_scheme(theme_tx)) {
             tracing::warn!("Monitor de tema D-Bus detenido: {err}");
