@@ -622,3 +622,26 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod i18n_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_languages_resolve_to_themselves_and_auto_is_concrete() {
+        for &lang in Language::ALL {
+            let resolved = lang.resolve();
+            assert_ne!(resolved, Language::Auto);
+            if lang != Language::Auto {
+                assert_eq!(resolved, lang);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_and_empty_locales_return_none() {
+        assert_eq!(Language::from_locale(""), None);
+        assert_eq!(Language::from_locale("POSIX"), None);
+        assert_eq!(Language::from_locale("xx_XX.UTF-8"), None);
+    }
+}

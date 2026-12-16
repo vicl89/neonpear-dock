@@ -905,3 +905,141 @@ mod thumb_tests {
     }
 }
 
+#[cfg(test)]
+mod stack_sorting_tests {
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    fn make_temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "neonpear_dock_stack_test_{}_{}_{}",
+            std::process::id(),
+            tag,
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("crear directorio temporal");
+        dir
+    }
+
+    #[test]
+    fn resolve_view_mode_auto_respects_threshold_and_explicit_modes() {
+        assert_eq!(
+            resolve_folder_view_mode(crate::FolderViewMode::Auto, 0),
+            crate::FolderViewMode::Fan
+        );
+        assert_eq!(
+            resolve_folder_view_mode(crate::FolderViewMode::Auto, MAX_VISIBLE_ITEMS),
+            crate::FolderViewMode::Fan
+        );
+        assert_eq!(
+            resolve_folder_view_mode(crate::FolderViewMode::Auto, MAX_VISIBLE_ITEMS + 1),
+            crate::FolderViewMode::Grid
+        );
+        assert_eq!(
+            resolve_folder_view_mode(crate::FolderViewMode::List, 2),
+            crate::FolderViewMode::List
+        );
+        assert_eq!(
+            resolve_folder_view_mode(crate::FolderViewMode::Fan, 50),
+            crate::FolderViewMode::Fan
+        );
+    }
+
+    #[test]
+    fn sort_by_name_places_dirs_first_case_insensitive_and_skips_hidden() {
+        let dir = make_temp_dir("name");
+        fs::create_dir(dir.join("ZetaDir")).unwrap();
+        fs::create_dir(dir.join("alpha_dir")).unwrap();
+        fs::write(dir.join("Beta.txt"), b"b").unwrap();
+        fs::write(dir.join("alpha.txt"), b"a").unwrap();
+        fs::write(dir.join(".hidden_file"), b"h").unwrap();
+
+        let data = build_folder_stack_data_sorted(
+            dir.to_str().unwrap(),
+            10,
+            crate::FolderSortOrder::Name,
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let names: Vec<&str> = data.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(data.total_count, 4);
+        assert_eq!(data.remaining_count, 0);
+        assert_eq!(names, vec!["alpha_dir", "ZetaDir", "alpha.txt", "Beta.txt"]);
+    }
+
+    #[test]
+    fn sort_by_type_groups_dirs_then_extension_then_name() {
+        let dir = make_temp_dir("type");
+        fs::create_dir(dir.join("dir_z")).unwrap();
+        fs::write(dir.join("doc.pdf"), b"p").unwrap();
+        fs::write(dir.join("b.md"), b"b").unwrap();
+        fs::write(dir.join("a.md"), b"a").unwrap();
+        fs::write(dir.join("README"), b"r").unwrap();
+
+        let data = build_folder_stack_data_sorted(
+            dir.to_str().unwrap(),
+            10,
+            crate::FolderSortOrder::Type,
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let names: Vec<&str> = data.items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["dir_z", "README", "a.md", "b.md", "doc.pdf"]);
+    }
+
+    #[test]
+    fn stack_respects_max_items_and_computes_remaining_count() {
+        let dir = make_temp_dir("limit");
+        for i in 0..6 {
+            fs::write(dir.join(format!("item_{i}.txt")), b"x").unwrap();
+        }
+
+        let data = build_folder_stack_data_sorted(
+            dir.to_str().unwrap(),
+            4,
+            crate::FolderSortOrder::Name,
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(data.total_count, 6);
+        assert_eq!(data.items.len(), 4);
+        assert_eq!(data.remaining_count, 2);
+    }
+
+    #[test]
+    fn stack_flags_image_entries_correctly() {
+        let dir = make_temp_dir("images");
+        fs::write(dir.join("photo.PNG"), b"not-a-real-png").unwrap();
+        fs::write(dir.join("notes.txt"), b"hello").unwrap();
+
+        let data = build_folder_stack_data_sorted(
+            dir.to_str().unwrap(),
+            10,
+            crate::FolderSortOrder::Name,
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let img = data.items.iter().find(|i| i.name == "photo.PNG").unwrap();
+        let txt = data.items.iter().find(|i| i.name == "notes.txt").unwrap();
+        assert!(img.is_image);
+        assert!(!txt.is_image);
+    }
+
+    #[test]
+    fn stack_handles_nonexistent_directory_gracefully() {
+        let missing = std::env::temp_dir().join("neonpear_dock_definitely_missing_dir_xyz");
+        let data = build_folder_stack_data_sorted(
+            missing.to_str().unwrap(),
+            8,
+            crate::FolderSortOrder::DateModified,
+        );
+        assert!(data.items.is_empty());
+        assert_eq!(data.total_count, 0);
+        assert_eq!(data.remaining_count, 0);
+    }
+}
