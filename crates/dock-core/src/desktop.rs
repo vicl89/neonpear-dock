@@ -780,3 +780,92 @@ fn split_exec_tokens(input: &str) -> Vec<String> {
     }
     tokens
 }
+
+#[cfg(test)]
+mod desktop_matching_tests {
+    use super::*;
+
+    fn sample_app() -> DesktopApp {
+        DesktopApp {
+            id: "org.kde.dolphin.desktop".to_string(),
+            name: "Dolphin".to_string(),
+            exec: "dolphin %u".to_string(),
+            exec_binary: Some("dolphin".to_string()),
+            startup_wm_class: Some("org.kde.FileManager".to_string()),
+            icon_name: "system-file-manager".to_string(),
+            icon_path: None,
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn normalize_id_strips_desktop_suffix_trims_and_lowercases() {
+        assert_eq!(normalize_id("  org.kde.Konsole.desktop "), "org.kde.konsole");
+        assert_eq!(normalize_id("Firefox.DESKTOP"), "firefox");
+        assert_eq!(normalize_id("Kitty"), "kitty");
+        assert_eq!(normalize_id("   "), "");
+    }
+
+    #[test]
+    fn matches_app_id_handles_exact_rdns_wm_class_and_binary() {
+        let app = sample_app();
+
+        assert!(app.matches_app_id("org.kde.dolphin"));
+        assert!(app.matches_app_id("ORG.KDE.DOLPHIN.DESKTOP"));
+        assert!(app.matches_app_id("dolphin"));
+        assert!(app.matches_app_id("org.kde.filemanager"));
+        assert!(app.matches_app_id("filemanager"));
+
+        assert!(!app.matches_app_id(""));
+        assert!(!app.matches_app_id("   "));
+        assert!(!app.matches_app_id("org.kde.konsole"));
+
+        // RDNS requiere al menos 4 caracteres en el nombre corto
+        let short_app = DesktopApp {
+            id: "org.example.vim.desktop".to_string(),
+            name: "Vim".to_string(),
+            exec: "vim".to_string(),
+            exec_binary: None,
+            startup_wm_class: None,
+            icon_name: String::new(),
+            icon_path: None,
+            actions: Vec::new(),
+        };
+        assert!(!short_app.matches_app_id("vim"));
+        assert!(short_app.matches_app_id("org.example.vim"));
+    }
+
+    #[test]
+    fn extract_exec_binary_resolves_basename_and_ignores_wrappers() {
+        assert_eq!(
+            extract_exec_binary("/usr/bin/firefox --new-window %u").as_deref(),
+            Some("firefox")
+        );
+        assert_eq!(
+            extract_exec_binary("MOZ_ENABLE_WAYLAND=1 /usr/bin/Kitty %F").as_deref(),
+            Some("kitty")
+        );
+        assert_eq!(extract_exec_binary("flatpak run org.mozilla.firefox"), None);
+        assert_eq!(extract_exec_binary("env FOO=1 kitty"), None);
+        assert_eq!(extract_exec_binary("python3 /opt/app/main.py"), None);
+        assert_eq!(extract_exec_binary("sh -c 'echo hi'"), None);
+    }
+
+    #[test]
+    fn parse_exec_command_splits_envs_and_drops_field_codes() {
+        let (envs, parts) = parse_exec_command(
+            "GTK_THEME=Adwaita WAYLAND_DISPLAY=wayland-0 /usr/bin/firefox --private-window %U",
+        );
+        assert_eq!(
+            envs,
+            vec![
+                ("GTK_THEME".to_string(), "Adwaita".to_string()),
+                ("WAYLAND_DISPLAY".to_string(), "wayland-0".to_string()),
+            ]
+        );
+        assert_eq!(
+            parts,
+            vec!["/usr/bin/firefox".to_string(), "--private-window".to_string()]
+        );
+    }
+}

@@ -183,3 +183,154 @@ impl PreviewLayout {
         None
     }
 }
+
+#[cfg(test)]
+mod preview_layout_tests {
+    use super::*;
+
+    fn sample_windows(count: usize) -> Vec<PreviewWindowItem> {
+        (0..count)
+            .map(|i| PreviewWindowItem {
+                id: (i + 1) as u64,
+                uuid: format!("win-{i}"),
+                title: format!("Window {i}"),
+                active: i == 0,
+                minimized: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compute_returns_none_when_windows_empty() {
+        let layout = PreviewLayout::compute(
+            "Firefox".to_string(),
+            &[],
+            500.0,
+            [300.0, 900.0, 400.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+        );
+        assert!(layout.is_none());
+    }
+
+    #[test]
+    fn compute_caps_visible_cards_at_six() {
+        let windows = sample_windows(9);
+        let layout = PreviewLayout::compute(
+            "Dolphin".to_string(),
+            &windows,
+            960.0,
+            [600.0, 990.0, 720.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+        )
+        .expect("debe calcular layout");
+        assert_eq!(layout.cards.len(), 6);
+    }
+
+    #[test]
+    fn compute_places_box_and_stacks_cards_per_dock_position() {
+        let windows = sample_windows(2);
+
+        let bottom = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            600.0,
+            [400.0, 900.0, 400.0, 64.0],
+            (1280, 1000),
+            DockPosition::Bottom,
+        )
+        .unwrap();
+        assert!(bottom.box_rect[1] + bottom.box_rect[3] <= 900.0);
+        assert!(bottom.cards[1].rect[0] > bottom.cards[0].rect[0]);
+
+        let top = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            600.0,
+            [400.0, 12.0, 400.0, 64.0],
+            (1280, 1000),
+            DockPosition::Top,
+        )
+        .unwrap();
+        assert!(top.box_rect[1] >= 12.0 + 64.0);
+
+        let left = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            500.0,
+            [12.0, 300.0, 64.0, 400.0],
+            (1280, 1000),
+            DockPosition::Left,
+        )
+        .unwrap();
+        assert!(left.box_rect[0] >= 12.0 + 64.0);
+        assert!(left.cards[1].rect[1] > left.cards[0].rect[1]);
+
+        let right = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            500.0,
+            [1200.0, 300.0, 64.0, 400.0],
+            (1280, 1000),
+            DockPosition::Right,
+        )
+        .unwrap();
+        assert!(right.box_rect[0] + right.box_rect[2] <= 1200.0);
+        assert!(right.cards[1].rect[1] > right.cards[0].rect[1]);
+    }
+
+    #[test]
+    fn hit_test_prioritizes_close_button_over_card_and_rejects_outside() {
+        let windows = sample_windows(2);
+        let layout = PreviewLayout::compute(
+            "Kitty".to_string(),
+            &windows,
+            640.0,
+            [440.0, 900.0, 400.0, 64.0],
+            (1280, 1000),
+            DockPosition::Bottom,
+        )
+        .unwrap();
+
+        let c0 = &layout.cards[0];
+        let close_cx = c0.close_rect[0] + c0.close_rect[2] * 0.5;
+        let close_cy = c0.close_rect[1] + c0.close_rect[3] * 0.5;
+        assert_eq!(layout.hit_test(close_cx, close_cy), Some(PreviewHit::Close(0)));
+        assert!(layout.contains(close_cx, close_cy));
+
+        let c1 = &layout.cards[1];
+        let thumb_cx = c1.thumb_rect[0] + c1.thumb_rect[2] * 0.5;
+        let thumb_cy = c1.thumb_rect[1] + c1.thumb_rect[3] * 0.5;
+        assert_eq!(layout.hit_test(thumb_cx, thumb_cy), Some(PreviewHit::Card(1)));
+
+        assert_eq!(layout.hit_test(0.0, 0.0), None);
+        assert!(!layout.contains(0.0, 0.0));
+    }
+
+    #[test]
+    fn compute_clamps_horizontal_box_within_canvas_margins() {
+        let windows = sample_windows(2);
+        let left_edge = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            0.0,
+            [0.0, 900.0, 400.0, 64.0],
+            (1280, 1000),
+            DockPosition::Bottom,
+        )
+        .unwrap();
+        assert!(left_edge.box_rect[0] >= 12.0);
+
+        let right_edge = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            1280.0,
+            [880.0, 900.0, 400.0, 64.0],
+            (1280, 1000),
+            DockPosition::Bottom,
+        )
+        .unwrap();
+        assert!(right_edge.box_rect[0] + right_edge.box_rect[2] <= 1280.0 - 12.0 + 0.01);
+    }
+}
