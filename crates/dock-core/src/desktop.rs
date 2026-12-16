@@ -116,7 +116,7 @@ pub struct DesktopApp {
 }
 
 impl DesktopApp {
-    /// Comprueba si el `app_id` reportado por KWin corresponde a esta aplicación.
+    /// Comprueba si el `app_id` reportado por `KWin` corresponde a esta aplicación.
     pub fn matches_app_id(&self, window_app_id: &str) -> bool {
         let win = normalize_id(window_app_id);
         if win.is_empty() {
@@ -251,7 +251,7 @@ impl AppCatalog {
         resolved
     }
 
-    /// Resuelve el `DesktopApp` correspondiente a una ventana abierta reportada por KWin.
+    /// Resuelve el `DesktopApp` correspondiente a una ventana abierta reportada por `KWin`.
     pub fn resolve_window_app(&self, window_app_id: &str, window_title: &str) -> DesktopApp {
         let key = normalize_id(window_app_id);
 
@@ -262,8 +262,7 @@ impl AppCatalog {
         if let Some(wm_match) = self.by_id.values().find(|app| {
             app.startup_wm_class
                 .as_deref()
-                .map(|wm| normalize_id(wm) == key)
-                .unwrap_or(false)
+                .is_some_and(|wm| normalize_id(wm) == key)
         }) {
             return wm_match.clone();
         }
@@ -282,10 +281,10 @@ impl AppCatalog {
             .or_else(|| resolve_icon_path(short_name, self.icon_theme.as_deref()))
             .or_else(|| resolve_icon_path(&key, self.icon_theme.as_deref()));
 
-        let display_name = if !window_title.trim().is_empty() {
-            window_title.trim().to_string()
-        } else {
+        let display_name = if window_title.trim().is_empty() {
             short_name.to_string()
+        } else {
+            window_title.trim().to_string()
         };
 
         DesktopApp {
@@ -362,7 +361,7 @@ impl AppCatalog {
             .or_else(|| resolve_icon_path("folder", self.icon_theme.as_deref()));
 
         DockEntry {
-            key: format!("folder:{}", folder_path),
+            key: format!("folder:{folder_path}"),
             label,
             section: DockSection::Utility,
             icon_path,
@@ -664,9 +663,9 @@ fn parse_desktop_file(
                 "Actions" => {
                     declared_actions = val
                         .split(';')
-                        .map(|s| s.trim())
+                        .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string())
+                        .map(str::to_string)
                         .collect();
                 }
                 "NoDisplay" => no_display = val.eq_ignore_ascii_case("true"),

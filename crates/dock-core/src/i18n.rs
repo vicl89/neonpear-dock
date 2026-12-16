@@ -34,16 +34,14 @@ impl Language {
     pub fn native_name(self, ui_lang: Language) -> &'static str {
         match self {
             Language::Auto => match ui_lang.resolve() {
-                Language::Es => "Automático (Sistema)",
-                Language::En => "Automatic (System)",
+                Language::Es | Language::Pt => "Automático (Sistema)",
+                Language::En | Language::Auto => "Automatic (System)",
                 Language::Fr => "Automatique (Système)",
                 Language::It => "Automatico (Sistema)",
-                Language::Pt => "Automático (Sistema)",
                 Language::Zh => "自动（系统）",
                 Language::Ja => "自動（システム）",
                 Language::Ko => "자동 (시스템)",
                 Language::Ru => "Автоматически (Система)",
-                Language::Auto => "Automatic (System)",
             },
             Language::Es => "Español",
             Language::En => "English",
