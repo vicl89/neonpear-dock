@@ -27,13 +27,13 @@ wgpu = "23"
 raw-window-handle = "0.6"
 pollster = "0.4"
 bytemuck = { version = "1.21", features = ["derive"] }
-resvg = "0.45"
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 # Sistema, D-Bus y utilidades
-tokio = { version = "1", features = ["rt", "sync", "macros"] }
+tokio = { version = "1", features = ["rt"] }
 zbus = "5"
-futures-util = "0.3"
+futures-util = { version = "0.3", default-features = false }
 freedesktop-icons = "0.4"
 dirs = "5"
 notify = "7"
