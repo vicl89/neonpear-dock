@@ -62,8 +62,7 @@ fn autostart_desktop_path() -> Option<std::path::PathBuf> {
 
 fn is_autostart_enabled() -> bool {
     autostart_desktop_path()
-        .map(|path| path.exists())
-        .unwrap_or(false)
+        .is_some_and(|path| path.exists())
 }
 
 fn resolve_dock_binary_path() -> String {
@@ -80,9 +79,7 @@ fn resolve_dock_binary_path() -> String {
             return candidate.to_string();
         }
     }
-    std::env::current_exe()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "neonpear-dock".to_string())
+    std::env::current_exe().map_or_else(|_| "neonpear-dock".to_string(), |e| e.to_string_lossy().into_owned())
 }
 
 fn sync_autostart_file(enabled: bool) {
@@ -118,14 +115,14 @@ fn detect_kde_font_info() -> (String, f32) {
         for line in content.lines() {
             if let Some(val) = line.strip_prefix("font=") {
                 let parts: Vec<&str> = val.split(',').collect();
-                let family = parts.first().map(|s| s.trim()).unwrap_or("");
+                let family = parts.first().map_or("", |s| s.trim());
                 let size_pt = parts
                     .get(1)
                     .and_then(|s| s.trim().parse::<f32>().ok())
                     .filter(|&pt| (7.0..=24.0).contains(&pt))
                     .unwrap_or(10.0);
                 if !family.is_empty() {
-                    let style = parts.get(16).map(|s| s.trim()).unwrap_or("");
+                    let style = parts.get(16).map_or("", |s| s.trim());
                     let pattern = if style.is_empty() {
                         family.to_string()
                     } else {
@@ -799,8 +796,7 @@ impl eframe::App for SettingsApp {
                                                         .config
                                                         .monitor
                                                         .as_deref()
-                                                        .map(|m| m.eq_ignore_ascii_case(mon))
-                                                        .unwrap_or(false);
+                                                        .is_some_and(|m| m.eq_ignore_ascii_case(mon));
                                                     if ui.selectable_label(selected, mon).clicked() {
                                                         self.config.monitor = Some(mon.clone());
                                                         self.dirty = true;

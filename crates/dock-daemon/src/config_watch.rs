@@ -29,8 +29,8 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
     let target_name = config_path.file_name()?.to_os_string();
     let config_path_cb = config_path.clone();
     let kdeglobals_path_cb = kdeglobals_path.clone();
-    let mut last_reload = Instant::now() - Duration::from_secs(1);
-    let mut last_font_reload = Instant::now() - Duration::from_secs(1);
+    let mut last_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
+    let mut last_font_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_kde_font = read_kde_font_line(&kdeglobals_path);
 
     let mut watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {

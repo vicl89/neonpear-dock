@@ -336,7 +336,7 @@ impl DockApp {
             dock_core::FolderViewMode::List => 28.0_f32,
             _ => self.config.icon_size,
         };
-        let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+        let scale = self.renderer.as_ref().map_or(1.0, dock_render::DockRenderer::scale_factor);
         let target_px = (base_px * scale).round().max(32.0) as u32;
         stack_thumbs::request_stack_thumbnails(items, target_px, self.event_tx.clone())
     }
@@ -457,8 +457,7 @@ impl DockApp {
             self.output_state
                 .info(o)
                 .and_then(|i| i.name)
-                .map(|n| n.eq_ignore_ascii_case(target))
-                .unwrap_or(false)
+                .is_some_and(|n| n.eq_ignore_ascii_case(target))
         })
     }
 
@@ -529,8 +528,7 @@ impl DockApp {
         self.config
             .monitor
             .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
+            .map_or("", str::trim)
             .is_empty()
     }
 
@@ -826,8 +824,7 @@ impl DockApp {
                     .badges
                     .iter()
                     .find(|(k, _)| app.matches_app_id(k))
-                    .map(|(_, &c)| c)
-                    .unwrap_or(0),
+                    .map_or(0, |(_, &c)| c),
                 DockEntryKind::Trash { .. } | DockEntryKind::Spacer { .. } | DockEntryKind::Launchpad | DockEntryKind::MountedDrive(_) | DockEntryKind::Folder { .. } => 0,
             })
             .collect();
@@ -1009,9 +1006,7 @@ impl DockApp {
                         .and_then(|p| p.parent().map(|d| d.join("neonpear-dock-settings")))
                         .filter(|p| p.exists());
                     let cmd = sibling
-                        .as_deref()
-                        .map(|p| p.as_os_str())
-                        .unwrap_or_else(|| std::ffi::OsStr::new("neonpear-dock-settings"));
+                        .as_deref().map_or_else(|| std::ffi::OsStr::new("neonpear-dock-settings"), std::path::Path::as_os_str);
                     if let Err(err) = std::process::Command::new(cmd)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
@@ -1080,7 +1075,7 @@ impl DockApp {
                     let status = std::process::Command::new("udisksctl")
                         .args(["unmount", "-p", rel_block])
                         .status();
-                    if status.map(|s| s.success()).unwrap_or(false) && drive_path != "/" {
+                    if status.is_ok_and(|s| s.success()) && drive_path != "/" {
                         let rel_drive = drive_path
                             .strip_prefix("/org/freedesktop/UDisks2/")
                             .unwrap_or(&drive_path);
@@ -1900,8 +1895,7 @@ impl CompositorHandler for DockApp {
             let keep = self
                 .drag_ghost
                 .as_mut()
-                .map(|g| g.tick_fade(qh))
-                .unwrap_or(false);
+                .is_some_and(|g| g.tick_fade(qh));
             if !keep {
                 self.drag_ghost = None;
             }
@@ -2481,7 +2475,7 @@ impl PointerHandler for DockApp {
                                     dock_core::FolderViewMode::List => 28.0_f32,
                                     _ => self.config.icon_size,
                                 };
-                                let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                                let scale = self.renderer.as_ref().map_or(1.0, dock_render::DockRenderer::scale_factor);
                                 fs.generation = stack_thumbs::request_stack_thumbnails(items, (base_px * scale).round().max(32.0) as u32, self.event_tx.clone());
                                 fs.pending_thumbs.clear();
                                 fs.hovered_slot = None;
@@ -2509,7 +2503,7 @@ impl PointerHandler for DockApp {
                                         dock_core::FolderViewMode::List => 28.0_f32,
                                         _ => self.config.icon_size,
                                     };
-                                    let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                                    let scale = self.renderer.as_ref().map_or(1.0, dock_render::DockRenderer::scale_factor);
                                     fs.generation = stack_thumbs::request_stack_thumbnails(items, (base_px * scale).round().max(32.0) as u32, self.event_tx.clone());
                                     fs.pending_thumbs.clear();
                                     fs.hovered_slot = None;
@@ -2620,8 +2614,7 @@ impl PointerHandler for DockApp {
                             let entry_key = self
                                 .entries
                                 .get(idx)
-                                .map(|e| e.key.clone())
-                                .unwrap_or_default();
+                                .map_or_default(|e| e.key.clone());
                             let icon_path = self.entries.get(idx).and_then(|e| e.icon_path.clone());
                             self.drag_state = target.map(|target| DragState {
                                 target,
@@ -3030,8 +3023,8 @@ impl LayerShellHandler for DockApp {
             renderer.resize(phys_w, phys_h, self.scale_factor);
             renderer.sync_icons(&self.entries, icon_px);
         } else {
-            let display_ptr = self.conn.backend().display_ptr() as *mut c_void;
-            let surface_ptr = layer.wl_surface().id().as_ptr() as *mut c_void;
+            let display_ptr = self.conn.backend().display_ptr().cast::<c_void>();
+            let surface_ptr = layer.wl_surface().id().as_ptr().cast::<c_void>();
             match unsafe {
                 DockRenderer::new(
                     display_ptr,
@@ -3401,7 +3394,7 @@ impl KeyboardHandler for DockApp {
                     dock_core::FolderViewMode::List => 28.0_f32,
                     _ => self.config.icon_size,
                 };
-                let scale = self.renderer.as_ref().map(|r| r.scale_factor()).unwrap_or(1.0);
+                let scale = self.renderer.as_ref().map_or(1.0, dock_render::DockRenderer::scale_factor);
                 fs.generation = stack_thumbs::request_stack_thumbnails(
                     items,
                     (base_px * scale).round().max(32.0) as u32,

@@ -401,7 +401,7 @@ impl DockPhysics {
     }
 
     pub fn icon_is_running(&self, index: usize) -> bool {
-        self.items.get(index).map(|it| it.running).unwrap_or(false)
+        self.items.get(index).is_some_and(|it| it.running)
     }
 
     pub fn set_cursor(&mut self, pos: Option<(f32, f32)>) {
@@ -481,7 +481,7 @@ impl DockPhysics {
 
     /// Devuelve `true` si el menú está abierto y activo (no en proceso de cierre).
     pub fn is_menu_open(&self) -> bool {
-        self.menu.as_ref().map(|m| !m.closing).unwrap_or(false)
+        self.menu.as_ref().is_some_and(|m| !m.closing)
     }
 
     /// Devuelve `true` mientras el menú exista en pantalla (abierto o desvaneciéndose).
@@ -499,7 +499,7 @@ impl DockPhysics {
             .iter()
             .enumerate()
             .find_map(|(i, rect)| {
-                let enabled = menu.items.get(i).map(|it| it.enabled).unwrap_or(false);
+                let enabled = menu.items.get(i).is_some_and(|it| it.enabled);
                 let inside = enabled
                     && cx >= rect[0]
                     && cx <= rect[0] + rect[2]
@@ -1036,8 +1036,7 @@ impl DockPhysics {
             self.hovered_index.filter(|&i| {
                 self.items
                     .get(i)
-                    .map(|it| !it.bounce.is_animating())
-                    .unwrap_or(false)
+                    .is_some_and(|it| !it.bounce.is_animating())
             })
         } else {
             None

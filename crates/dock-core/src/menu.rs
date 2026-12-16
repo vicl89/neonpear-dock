@@ -501,8 +501,7 @@ pub fn build_dock_quick_menu_with_monitors(
         let is_follow = config
             .monitor
             .as_deref()
-            .map(|m| m.trim().is_empty())
-            .unwrap_or(true);
+            .is_none_or(|m| m.trim().is_empty());
         items.push(ContextMenuItem {
             label: if is_follow {
                 format!("✓ {}", t.monitor_follow_cursor)
@@ -518,8 +517,7 @@ pub fn build_dock_quick_menu_with_monitors(
             let selected = config
                 .monitor
                 .as_deref()
-                .map(|m| m.eq_ignore_ascii_case(mon))
-                .unwrap_or(false);
+                .is_some_and(|m| m.eq_ignore_ascii_case(mon));
             items.push(ContextMenuItem {
                 label: if selected {
                     format!("✓ {mon}")
@@ -553,7 +551,7 @@ pub fn build_folder_stack_menu(
                 continue;
             }
             let meta = entry.metadata().ok();
-            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
             let modified = meta
                 .and_then(|m| m.modified().ok())
                 .unwrap_or(std::time::UNIX_EPOCH);

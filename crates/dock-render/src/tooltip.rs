@@ -391,7 +391,7 @@ fn rasterize_tooltip(
 
     let bx1 = bx0 + box_w;
     let by1 = by0 + box_h;
-    let center = [(bx0 + bx1) * 0.5, (by0 + by1) * 0.5];
+    let center = [f32::midpoint(bx0, bx1), f32::midpoint(by0, by1)];
     let half_size = [box_w * 0.5, box_h * 0.5];
 
     let (p0, p1, p2) = match position {

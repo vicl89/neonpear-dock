@@ -111,7 +111,7 @@ fn detect_kde_font() -> Option<(String, Option<std::path::PathBuf>)> {
             if family.is_empty() {
                 continue;
             }
-            let style = parts.get(16).map(|s| s.trim()).unwrap_or("");
+            let style = parts.get(16).map_or("", |s| s.trim());
             let pattern = if style.is_empty() {
                 family.to_string()
             } else {
@@ -578,7 +578,7 @@ impl DockRenderer {
     /// Sincroniza las texturas de iconos con caché GPU para actualizaciones instantáneas.
     pub fn sync_icons(&mut self, entries: &[DockEntry], max_icon_px: u32) {
         let target_px = max_icon_px.max(64);
-        let keys: Vec<String> = entries.iter().map(|e| e.icon_cache_key()).collect();
+        let keys: Vec<String> = entries.iter().map(dock_core::desktop::DockEntry::icon_cache_key).collect();
 
         if self.cached_icon_px == target_px && self.active_icon_keys == keys {
             return;

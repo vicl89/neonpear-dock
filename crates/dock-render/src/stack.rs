@@ -314,8 +314,7 @@ impl FanStackPipeline {
         let icon_px = layout
             .slots
             .first()
-            .map(|s| (s.icon_size * scale).round().max(32.0) as u32)
-            .unwrap_or(48);
+            .map_or(48, |s| (s.icon_size * scale).round().max(32.0) as u32);
         self.grid_bg = None;
         let key = (data.folder_path.clone(), icon_px, is_dark, 0u8, custom_tint, 0u8);
 
@@ -494,8 +493,7 @@ impl FanStackPipeline {
         let icon_px = layout
             .slots
             .first()
-            .map(|s| (s.icon_rect[2] * scale).round().max(32.0) as u32)
-            .unwrap_or((54.0 * scale).round() as u32);
+            .map_or((54.0 * scale).round() as u32, |s| (s.icon_rect[2] * scale).round().max(32.0) as u32);
         let alpha_u8 = (glass_opacity.clamp(0.35, 0.92) * 255.0).round() as u8;
         let mode_tag = 1u8 + u8::from(layout.back_button_rect.is_some()) * 10;
         let key = (data.folder_path.clone(), icon_px, is_dark, mode_tag, custom_tint, alpha_u8);

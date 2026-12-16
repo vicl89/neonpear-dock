@@ -58,8 +58,7 @@ const IMAGE_EXTS: &[&str] = &[
 fn is_image_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|ext| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+        .is_some_and(|ext| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 fn candidate_icon_names(path: &Path, is_dir: bool) -> &'static [&'static str] {
@@ -69,8 +68,7 @@ fn candidate_icon_names(path: &Path, is_dir: bool) -> &'static [&'static str] {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(str::to_ascii_lowercase);
 
     match ext.as_str() {
         "xlsx" | "xls" | "ods" | "csv" => &[
@@ -227,7 +225,7 @@ pub fn build_folder_stack_data_sorted(
             }
             let full_path = entry.path();
             let meta = entry.metadata().ok();
-            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
             let modified = meta
                 .and_then(|m| m.modified().ok())
                 .unwrap_or(SystemTime::UNIX_EPOCH);

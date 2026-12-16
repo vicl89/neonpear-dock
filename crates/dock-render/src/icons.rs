@@ -20,8 +20,7 @@ pub fn load_icon_rgba(path: Option<&Path>, target_px: u32) -> DecodedIcon {
         let ext = p
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(str::to_ascii_lowercase);
 
         let decoded = if ext == "svg" || ext == "svgz" {
             decode_svg(p, size)
