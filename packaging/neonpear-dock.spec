@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        0.9.0
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,9 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Sat Dec 19 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.0.0-1
+- Stable 1.0.0 release: full workspace modularization, GPU MemoryHints::MemoryUsage, strict clippy CI, and 43 unit tests
+
 * Mon Dec 14 2026 FVidriales <fernando.vidriales.89@gmail.com> - 0.9.0-1
 - Add native fractional HiDPI scaling via wp_fractional_scale_v1 and wp_viewport
 - Improve Wayland resilience across output hotplug, layer close, and per-surface events

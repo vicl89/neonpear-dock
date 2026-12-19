@@ -30,7 +30,7 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Auditoría de código** | Eliminar `unwrap()` y `expect()` evitables en todo el workspace, proteger restas de `Instant`, aplicar `clippy::pedantic` y blindar CI contra `warnings`, `unwrap_used` y `expect_used` | Alta / Baja | `v1.0` | ✅ Completado |
 | **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` y `dock-wayland` (43 tests: migración, ordenación, i18n, matching, previews y DnD) | Media / Baja | `v1.0` | ✅ Completado |
 | **Rendimiento GPU** | Adoptar `wgpu::MemoryHints::MemoryUsage` en `DeviceDescriptor` (GTT reducido de ~141 MB a ~21 MB) | Baja / Baja | `v1.0` | ✅ Completado |
-| **Documentación** | Actualizar capturas/GIFs de `README.md` con las novedades de `v0.7`–`v0.9` y preparar las notas finales de `v1.0.0` | Baja / Baja | `v1.0` | ⏳ Pendiente |
+| **Documentación** | Actualizar `README.md` con las novedades de `v0.6`–`v1.0` y preparar las notas finales de `v1.0.0` | Baja / Baja | `v1.0` | ✅ Completado |
 
 ## Fuera de alcance (Descartado)
 
