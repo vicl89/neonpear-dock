@@ -26,9 +26,9 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Memoria y GPU** | Caché GPU de íconos acotada (128 texturas), liberación inmediata de texturas de menú/fuentes y 0 *wakeups* de CPU en reposo (RAM/VRAM planas verificadas) | Alta / Baja | `v0.9` | ✅ Completado |
 | **Configuración** | Esquema `config_version = 1` congelado, migración automática de `auto_hide`, saneamiento de rangos y pruebas unitarias de migración | Media / Baja | `v0.9` | ✅ Completado |
 | **Empaquetado y CI** | Validación automática en CI (`appstreamcli validate`, `desktop-file-validate`) y pruebas de cobertura en los 9 idiomas de `dock-settings` | Media / Baja | `v0.9` | ✅ Completado |
-| **Modularización** | Dividir los 4 archivos más extensos (`dock-wayland/src/lib.rs`, `dock-core/src/physics.rs`, `dock-render/src/stack.rs` y `dock-settings/src/main.rs`) en submódulos cohesivos sin cambiar comportamiento | Alta / Media | `v1.0` | ⏳ Pendiente |
-| **Auditoría de código** | Eliminar `unwrap()` y `expect()` evitables en todo el workspace, proteger restas de `Instant` y aplicar revisión selectiva con `clippy::pedantic` | Alta / Baja | `v1.0` | ✅ Completado |
-| **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` (migración de `config.toml`, ordenación e i18n) | Media / Baja | `v1.0` | ⏳ Pendiente |
+| **Modularización** | Dividir los 4 archivos más extensos (`dock-wayland/src/lib.rs` ✅, `dock-core/src/physics.rs`, `dock-render/src/stack.rs` y `dock-settings/src/main.rs`) en submódulos cohesivos sin cambiar comportamiento | Alta / Media | `v1.0` | 🚧 En progreso (1/4) |
+| **Auditoría de código** | Eliminar `unwrap()` y `expect()` evitables en todo el workspace, proteger restas de `Instant`, aplicar `clippy::pedantic` y blindar CI contra `warnings`, `unwrap_used` y `expect_used` | Alta / Baja | `v1.0` | ✅ Completado |
+| **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` y `dock-wayland` (43 tests: migración, ordenación, i18n, matching, previews y DnD) | Media / Baja | `v1.0` | ✅ Completado |
 | **Rendimiento GPU** | Adoptar `wgpu::MemoryHints::MemoryUsage` en `DeviceDescriptor` (GTT reducido de ~141 MB a ~21 MB) | Baja / Baja | `v1.0` | ✅ Completado |
 | **Documentación** | Actualizar capturas/GIFs de `README.md` con las novedades de `v0.7`–`v0.9` y preparar las notas finales de `v1.0.0` | Baja / Baja | `v1.0` | ⏳ Pendiente |
 
