@@ -303,11 +303,6 @@ impl DockRenderer {
         phys_height: u32,
         scale_factor: f32,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..Default::default()
-        });
-
         let raw_display_handle = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
             NonNull::new(display_ptr).ok_or("wl_display nulo")?,
         ));
@@ -315,19 +310,35 @@ impl DockRenderer {
             NonNull::new(surface_ptr).ok_or("wl_surface nulo")?,
         ));
 
-        let surface = instance
-        .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle,
-            raw_window_handle,
-        })
-        .map_err(|e| format!("Error creando superficie wgpu: {e}"))?;
+        let init_backend = |backends: wgpu::Backends| -> Result<(wgpu::Surface<'static>, wgpu::Adapter), String> {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends,
+                ..Default::default()
+            });
+            let surface = unsafe {
+                instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle,
+                    raw_window_handle,
+                })
+            }
+            .map_err(|e| format!("Error creando superficie wgpu: {e}"))?;
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-                                                                  force_fallback_adapter: false,
-        }))
-        .ok_or("No se encontró un adaptador GPU compatible con Wayland")?;
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            }))
+            .ok_or_else(|| "No se encontró un adaptador GPU compatible con Wayland".to_string())?;
+
+            Ok((surface, adapter))
+        };
+
+        let (surface, adapter) = if let Some(env_backends) = wgpu::util::backend_bits_from_env() {
+            init_backend(env_backends)?
+        } else {
+            init_backend(wgpu::Backends::VULKAN)
+                .or_else(|_| init_backend(wgpu::Backends::GL))?
+        };
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
