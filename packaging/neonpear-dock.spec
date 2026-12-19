@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,10 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Sat Dec 19 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.0.1-1
+- Initialize Vulkan backend first with fallback to GL, eliminating libgallium overhead
+- Map system fonts via fontdb::Source::File and 8 KB SFNT header probe, cutting Private_Dirty from ~42 MB to ~9.3 MB
+
 * Sat Dec 19 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.0.0-1
 - Stable 1.0.0 release: full workspace modularization, GPU MemoryHints::MemoryUsage, strict clippy CI, and 43 unit tests
 

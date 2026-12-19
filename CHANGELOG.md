@@ -2,6 +2,12 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.0.1] - 2026-12-19
+
+### Performance
+- Initialize `wgpu` with Vulkan first and fall back to GL only if needed (honoring `WGPU_BACKEND` when set), avoiding unnecessary `libgallium` loading (~22 MB RSS saved).
+- Load system fonts via `fontdb::Source::File` (shared `mmap`) and probe only the first 8 KB of SFNT headers in `is_variable_font` instead of reading full font binaries into the heap, cutting idle `Private_Dirty` memory from ~42 MB to ~9.3 MB and total RSS from ~105 MB to ~57 MB.
+
 ## [1.0.0] - 2026-12-19
 ### Arquitectura y mantenimiento
 - **Modularización completa del workspace**: división de los cuatro archivos más extensos en submódulos cohesivos sin cambios de comportamiento:
