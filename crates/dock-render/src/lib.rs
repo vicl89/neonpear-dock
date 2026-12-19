@@ -186,38 +186,48 @@ fn build_minimal_font_system() -> cosmic_text::FontSystem {
         if loaded_paths.contains(&path) {
             return true;
         }
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                if !allow_variable && is_variable_font(&bytes) {
-                    tracing::info!(
-                        ?path,
-                        "Fuente variable (tabla fvar) detectada; buscando variante estática"
-                    );
-                    if let Some(skipped) = skipped {
-                        if !skipped.contains(&path) {
-                            skipped.push(path);
+        if !allow_variable {
+            let header_res = std::fs::File::open(&path).and_then(|file| {
+                use std::io::Read;
+                let mut header = Vec::with_capacity(4096);
+                file.take(8192).read_to_end(&mut header)?;
+                Ok(header)
+            });
+            match header_res {
+                Ok(bytes) => {
+                    if is_variable_font(&bytes) {
+                        tracing::info!(
+                            ?path,
+                            "Fuente variable (tabla fvar) detectada; buscando variante estática"
+                        );
+                        if let Some(skipped) = skipped {
+                            if !skipped.contains(&path) {
+                                skipped.push(path);
+                            }
                         }
+                        return false;
                     }
+                }
+                Err(err) => {
+                    tracing::warn!(?path, %err, "No se pudo leer archivo de fuente del sistema");
                     return false;
                 }
-                loaded_paths.insert(path);
-                let ids = db.load_font_source(cosmic_text::fontdb::Source::Binary(
-                    std::sync::Arc::new(bytes),
-                ));
-                if resolved_family.is_none() {
-                    if let Some(face) = ids.first().and_then(|id| db.face(*id)) {
-                        if let Some((db_name, _)) = face.families.first() {
-                            resolved_family = Some(db_name.clone());
-                        }
-                    }
-                }
-                true
-            }
-            Err(err) => {
-                tracing::warn!(?path, %err, "No se pudo leer archivo de fuente del sistema");
-                false
             }
         }
+        let ids = db.load_font_source(cosmic_text::fontdb::Source::File(path.clone()));
+        if ids.is_empty() {
+            tracing::warn!(?path, "No se pudo cargar archivo de fuente del sistema");
+            return false;
+        }
+        loaded_paths.insert(path);
+        if resolved_family.is_none() {
+            if let Some(face) = ids.first().and_then(|id| db.face(*id)) {
+                if let Some((db_name, _)) = face.families.first() {
+                    resolved_family = Some(db_name.clone());
+                }
+            }
+        }
+        true
     };
 
     if let Some((kde_family, file_path)) = detect_kde_font() {
