@@ -6,7 +6,7 @@
 [![Rust](https://img.shields.io/badge/Rust-Wayland%20%2B%20wgpu-fab387?style=flat-square)](https://www.rust-lang.org/)
 [![KDE Plasma 6](https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-cba6f7?style=flat-square)](https://kde.org/plasma-desktop/)
 
-**NeonPear Dock** (anteriormente *Glassdock*) es un dock nativo para **Wayland** y **KDE Plasma 6**, escrito en **Rust** y renderizado con **wgpu**, diseñado para ofrecer una experiencia fluida estilo macOS con efecto cristal (*glass blur*), magnificación suave y configuración en caliente.
+**NeonPear Dock** (anteriormente *Glassdock*) es un dock nativo para **Wayland** y **KDE Plasma 6**, escrito en **Rust** y renderizado con **wgpu**, diseñado para ofrecer una experiencia fluida estilo macOS con efecto cristal (*glass blur*), magnificación suave, HiDPI fraccional y consumo mínimo de recursos.
 
 ---
 
@@ -19,39 +19,36 @@
 
 ## Características principales
 
-### Apariencia y renderizado
-- **Renderizado acelerado por GPU (`wgpu`):** animaciones fluidas de magnificación, rebote (*bounce*) y transiciones de opacidad.
-- **Efecto cristal nativo y tinte personalizado:** integración con el desenfoque (*blur*) de KWin / `ext-background-effect` en Wayland, modo Claro/Oscuro automático y soporte de tinte personalizado tanto en el dock como en los *popovers* de carpetas.
+### Apariencia, HiDPI y rendimiento
+- **Renderizado acelerado por GPU (`wgpu`):** animaciones fluidas de magnificación, rebote (*bounce*) y transiciones de opacidad con `wgpu::MemoryHints::MemoryUsage`, caché de texturas acotada (128 íconos) y **0 *wakeups* de CPU en reposo**.
+- **Escalado fraccional nativo (HiDPI):** integración con `wp_fractional_scale_v1` y `wp_viewporter` para renderizado nítido 1:1 en 125 %, 150 % y 175 % con respaldo entero automático.
+- **Efecto cristal nativo y tinte personalizado:** integración con el desenfoque (*blur*) de KWin / `ext-background-effect` en Wayland, modo Claro/Oscuro automático y tinte personalizado tanto en el dock como en los *popovers* de carpetas.
 - **Ícono oficial y lanzadores:** incluye `NeonPearDock.svg`, entrada de menú para el dock y lanzador independiente para la ventana de configuración (`neonpear-dock-settings`).
 
-### Posicionamiento y adaptabilidad
+### Posicionamiento y multi-monitor
 - **Soporte en las 4 posiciones de pantalla:** Abajo, Arriba, Izquierda y Derecha en Wayland.
-- **Tooltips y menús contextuales en 4 direcciones:** flechas, animaciones elásticas y puente continuo de región de entrada (*input-region bridging*) para evitar cierres prematuros al mover el cursor desde el ícono al menú.
-- **Auto-escalado proporcional:** cuando la cantidad de íconos o el tamaño configurado excede el espacio lógico del monitor activo, el dock reduce proporcionalmente sus métricas en memoria sin alterar `config.toml` y recupera su tamaño original al liberar espacio.
+- **Multi-monitor resiliente:** selector de monitor específico o modo **Seguir al cursor** con cambio en caliente y recuperación automática ante *hotplug* de pantallas o cierres de superficie.
+- **Tooltips y menús contextuales en 4 direcciones:** flechas, animaciones elásticas y puente continuo de región de entrada (*input-region bridging*).
+- **Auto-escalado proporcional y redimensionado estilo macOS:** reduce métricas en memoria cuando falta espacio lógico sin alterar `config.toml` y permite redimensionar en vivo arrastrando la barra separadora.
 
 ### Productividad e integración con KDE Plasma
-- **Magnificación dinámica** configurable (tamaño base, tamaño máximo y espaciado).
-- **Ocultado inteligente (*Auto-hide* / *Dodge windows*):** se oculta automáticamente ante ventanas y reacciona al borde del monitor.
-- **Gestión de aplicaciones:** indicadores de aplicaciones activas, contadores de notificaciones (*badges*), estado de atención y animación de rebote al lanzar.
-- **Espaciadores personalizables** y botón opcional tipo **Launchpad**.
-- **Carpetas en pila (*Folder Stacks*):** vistas en **Abanico (Fan)**, **Cuadrícula (Grid)** y **Lista (List)** aceleradas por GPU en las 4 posiciones, con desenfoque nativo, tinte personalizado y liberación automática de memoria en GPU al cerrar.
-- **Unidades USB dinámicas (`UDisks2`):** detección y montaje automático de discos externos y memorias USB directamente en el dock.
-- **Drag & drop de archivos:** arrastra archivos sobre íconos del dock para abrirlos directamente con la aplicación correspondiente.
-- **Internacionalización (9 idiomas):** detección automática de idioma con soporte de respaldo tipográfico para CJK y cirílico.
-- **Estabilidad e integración:** bloqueo de instancia única, acción *Salir* en el menú contextual, metadatos AppStream para KDE Discover y compilación nativa en Fedora COPR.
-- **Configuración en vivo (`neonpear-dock-settings`):** cambios aplicados al instante sin reiniciar el dock.
+- **Vistas previas de ventanas y *Aero Peek*:** miniaturas interactivas en vivo (`KWin ScreenShot2`) con botón de cierre y resaltado temporal a pantalla completa (`KWin HighlightWindow`).
+- **Filtrado por escritorio virtual:** opción para mostrar únicamente aplicaciones/ventanas del escritorio virtual activo (`org_kde_plasma_virtual_desktop_management`).
+- **Ocultado inteligente (*Auto-hide* / *Dodge windows*):** se oculta automáticamente ante ventanas y responde al borde del monitor.
+- **Gestión de aplicaciones e interacción:** indicadores de estado, *badges* de notificaciones, rebote al lanzar, espaciadores, botón opcional tipo **Launchpad**, *drag & drop* de archivos sobre íconos y arrastre hacia afuera (*drag-out*) para desfijar.
+- **Carpetas en pila (*Folder Stacks*):** vistas en **Abanico (Fan)**, **Cuadrícula (Grid)** y **Lista (List)** aceleradas por GPU con navegación en subcarpetas (botón **Atrás**), ordenación (nombre, fecha o tipo), navegación por teclado y carga asíncrona de miniaturas con caché Freedesktop.
+- **Unidades USB dinámicas (`UDisks2`):** detección, apertura y expulsión de discos externos y memorias USB directamente en el dock.
+- **Internacionalización (9 idiomas):** detección automática con respaldo tipográfico para CJK y cirílico.
+- **Configuración en vivo y estabilidad:** cambios aplicados al instante desde `neonpear-dock-settings`, esquema `config_version = 1` con migración automática, bloqueo de instancia única y metadatos AppStream para KDE Discover.
 
 ---
 
-## Evolución y correcciones (desde Glassdock)
+## Evolución (desde Glassdock hasta v1.0)
 
-- **Arquitectura inicial (*Glassdock*):** creación del workspace en Rust (`dock-core`, `dock-render`, `dock-wayland`, `dock-daemon`, `dock-settings`) con protocolo `wlr-layer-shell`, renderizado `wgpu`, efecto blur de KWin, magnificación, espaciadores, modo de aplicaciones activas y botón Launchpad.
-- **Estabilidad y UX:** correcciones de detección de cursor (*hit-testing*), regiones de entrada en Wayland, animaciones de rebote/atención y sincronización de monitores.
-- **Transición a NeonPear Dock (`v0.3.0-beta.3` – `beta.4`):** renombrado completo del proyecto, reemplazo automático del paquete `glassdock` vía RPM (`Obsoletes: glassdock <= 0.3.0`), integración del ícono oficial `NeonPearDock.svg` y corrección del `app_id` de Wayland para mostrar correctamente el ícono en la ventana de configuración.
-- **Soporte vertical y escalado (`v0.3.0-beta.5` – `v0.3.0`):** implementación de posiciones Izquierda/Derecha, tooltips y menús contextuales en las 4 direcciones con puente de entrada continuo, auto-escalado proporcional por monitor, pestaña *Acerca de* y suite de pruebas unitarias en `dock-core`.
-- **Internacionalización y COPR (`v0.4.0`):** traducción completa a 9 idiomas con detección automática, bloqueo de instancia única, acción *Salir* en el menú contextual, CI en GitHub Actions y empaquetado SRPM con dependencias *vendored* para Fedora COPR.
-- **Fan Stack y UDisks2 (`v0.5.0`):** implementación del *Fan Stack* estilo macOS acelerado por GPU en las 4 posiciones, soporte dinámico de unidades USB vía `UDisks2`, optimización del monitor de papelera (`inotify`) y metadatos AppStream para KDE Discover.
-- **Vistas Cuadrícula y Lista (`v0.5.5`):** incorporación de los modos **Cuadrícula (Grid)** y **Lista (List)** para carpetas con desenfoque Wayland y tinte personalizado, corrección de alineación y regiones de entrada en docks verticales, cierre automático al abrir el menú contextual y limpieza automática de texturas en GPU.
+- **Orígenes y transición (`v0.3` – `v0.4`):** workspace nativo en Rust (`wlr-layer-shell` + `wgpu`), soporte en 4 posiciones, auto-escalado proporcional, traducción a 9 idiomas, CI en GitHub Actions y empaquetado SRPM para Fedora COPR.
+- **Folder Stacks y UDisks2 (`v0.5` – `v0.6`):** vistas Abanico, Cuadrícula y Lista aceleradas por GPU, navegación en subcarpetas, ordenación por carpeta, soporte multi-monitor y unidades USB dinámicas.
+- **Ventanas, miniaturas y flujo KDE (`v0.7` – `v0.8`):** vistas previas en vivo (`ScreenShot2`), *Aero Peek* (`HighlightWindow`), redimensionado desde el separador, filtrado por escritorio virtual, navegación por teclado y miniaturas asíncronas en *Stacks*.
+- **Estabilidad, HiDPI y arquitectura (`v0.9` – `v1.0`):** escalado fraccional nativo, supervivencia ante *hotplug*, esquema `config_version = 1`, `MemoryHints::MemoryUsage`, modularización completa del workspace, 43 pruebas unitarias y CI blindado contra `warnings` y `unwrap`/`expect`.
 
 Para el detalle cronológico completo, consulta [CHANGELOG.md](CHANGELOG.md).
 
@@ -59,20 +56,25 @@ Para el detalle cronológico completo, consulta [CHANGELOG.md](CHANGELOG.md).
 
 ## Hoja de ruta
 
-El plan completo desde `v0.6.0` hasta `v1.0.0` se encuentra en [ROADMAP.md](ROADMAP.md). Con `v0.9.0` ya publicada (HiDPI fraccional nativo, resiliencia multi-monitor, esquema `config.toml` v1 congelado y 0 *wakeups* en reposo), el cierre hacia **`v1.0.0`** se enfoca en:
+Todos los hitos planificados desde `v0.6.0` hasta **`v1.0.0`** están documentados y registrados en [ROADMAP.md](ROADMAP.md).
 
-- **Modularización (`v1.0`):** dividir los módulos más extensos (`dock-wayland`, `physics`, `stack`, `dock-settings`) en submódulos cohesivos sin cambiar comportamiento.
-- **Auditoría de código (`v1.0`):** eliminar `unwrap()`/`expect()` evitables en rutas críticas (IPC, D-Bus, Wayland, `.desktop`) y revisión selectiva con `clippy::pedantic`.
-- **Dependencias, pruebas y GPU (`v1.0`):** podar *features* innecesarias en `Cargo.toml`, ampliar tests en `dock-core` y evaluar `wgpu::MemoryHints::MemoryUsage` para recortar GTT.
-- **Documentación (`v1.0`):** actualizar capturas/GIFs del proyecto para el lanzamiento estable.
+---
 
 ## Instalación en Fedora
+
+[![Copr build status](https://copr.fedorainfracloud.org/coprs/vicl89/neonpear-dock/package/neonpear-dock/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/vicl89/neonpear-dock/package/neonpear-dock/)
 
 La forma recomendada es habilitar el repositorio **Fedora COPR**:
 
 ```bash
 sudo dnf copr enable vicl89/neonpear-dock
 sudo dnf install neonpear-dock
+```
+
+Para actualizar cuando salgan nuevas versiones:
+
+```bash
+sudo dnf upgrade neonpear-dock
 ```
 
 También puedes descargar el paquete `.rpm` más reciente desde [Releases](https://github.com/vicl89/neonpear-dock/releases) e instalarlo manualmente:
@@ -101,18 +103,3 @@ Desarrollado por **FVidriales** (`fernando.vidriales.89@gmail.com`).
 
 Si el proyecto te resulta útil, puedes apoyar su desarrollo aquí:
 <a href="https://paypal.me/fvidriales"><img src="https://img.shields.io/badge/Donar-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donar con PayPal"></a>
-
-## Instalación en Fedora (COPR)
-
-[![Copr build status](https://copr.fedorainfracloud.org/coprs/vicl89/neonpear-dock/package/neonpear-dock/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/vicl89/neonpear-dock/package/neonpear-dock/)
-
-```bash
-sudo dnf copr enable vicl89/neonpear-dock
-sudo dnf install neonpear-dock
-```
-
-Para actualizar cuando salgan nuevas versiones:
-
-```bash
-sudo dnf upgrade neonpear-dock
-```

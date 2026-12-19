@@ -2,6 +2,19 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.0.0] - 2026-12-19
+### Arquitectura y mantenimiento
+- **Modularización completa del workspace**: división de los cuatro archivos más extensos en submódulos cohesivos sin cambios de comportamiento:
+  - `dock-wayland`: extracción de `dnd`, `keyboard`, `menu_actions`, `pointer`, `surface` y `render` (`lib.rs` reducido de 4,104 a 948 líneas).
+  - `dock-core`: división de `physics.rs` en `physics/{mod,types,menu,layout,tests}.rs`.
+  - `dock-render`: división de `stack.rs` en `stack/{mod,modes,paint}.rs`.
+  - `dock-settings`: división de `main.rs` en `system`, `theme`, `widgets` y `tabs`.
+
+### Rendimiento y calidad
+- **Menor huella de memoria GPU**: adopción de `wgpu::MemoryHints::MemoryUsage` en `DeviceDescriptor` (GTT reducido de ~141 MB a ~21 MB).
+- **Auditoría de robustez y CI estricto**: eliminación de `unwrap()`/`expect()` evitables en targets de producción, protección de restas de `Instant`, limpieza selectiva de `clippy::pedantic` y blindaje en GitHub Actions con `-D warnings -D clippy::unwrap_used -D clippy::expect_used`.
+- **Dependencias y cobertura de pruebas**: poda de *features* sin uso en `resvg`, `tokio`, `futures-util` y `eframe`, y ampliación de la suite a **43 pruebas unitarias** (migración de `config.toml`, ordenación/paginación de stacks, i18n, *matching* de apps, *hit-testing* de vistas previas y parseo de URIs DnD).
+
 ## [0.9.0] - 2026-12-14
 ### Añadido
 - **Soporte HiDPI fraccional nativo**: integración de `wp_fractional_scale_v1` y `wp_viewporter` para renderizado 1:1 en factores como 125 %, 150 % y 175 % sin reescalado borroso, con respaldo automático a escala entera.
