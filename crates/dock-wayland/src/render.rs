@@ -95,7 +95,10 @@ impl DockApp {
             hovered_close: None,
             dirty: true,
         });
-        screenshot::request_window_thumbnails(targets, 384, 240, self.event_tx.clone());
+        let cap_scale = self.config.window_preview_scale.clamp(1.0, 1.5) * self.scale_factor.max(1.0);
+        let cap_w = (384.0 * cap_scale).round().clamp(384.0, 960.0) as u32;
+        let cap_h = (240.0 * cap_scale).round().clamp(240.0, 600.0) as u32;
+        screenshot::request_window_thumbnails(targets, cap_w, cap_h, self.event_tx.clone());
         true
     }
 
@@ -473,6 +476,7 @@ impl DockApp {
                         pill_rect,
                         (layout.canvas_width, layout.canvas_height),
                         self.config.position,
+                        self.config.window_preview_scale,
                     );
                     if let Some(pl) = computed {
                         if wp.dirty || wp.layout.is_none() {

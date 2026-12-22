@@ -107,6 +107,7 @@ pub struct FanStackPipeline {
     back_button: Option<GpuSprite>,
     #[allow(clippy::type_complexity)]
     baked_key: Option<(String, u32, bool, u8, Option<[u8; 3]>, u8)>,
+    text_style: dock_core::TextStyleConfig,
     visible: bool,
 }
 
@@ -202,6 +203,7 @@ impl FanStackPipeline {
             more_label: None,
             back_button: None,
             baked_key: None,
+            text_style: dock_core::TextStyleConfig::default_stack(),
             visible: false,
         }
     }
@@ -356,6 +358,13 @@ impl FanStackPipeline {
         slot.icon._texture = texture;
         slot.icon.bind_group = bind_group;
         true
+    }
+
+    pub fn set_text_style(&mut self, style: dock_core::TextStyleConfig) {
+        if self.text_style != style {
+            self.text_style = style;
+            self.clear();
+        }
     }
 
     pub fn reset_font_cache(&mut self) {

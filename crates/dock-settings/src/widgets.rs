@@ -7,7 +7,7 @@ pub(crate) fn form_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnc
         .fill(visuals.faint_bg_color)
         .stroke(visuals.widgets.noninteractive.bg_stroke)
         .rounding(egui::Rounding::same(8.0))
-        .inner_margin(egui::Margin::symmetric(14.0, 12.0));
+        .inner_margin(egui::Margin::symmetric(12.0, 9.0));
 
     frame.show(ui, |ui| {
         let w = ui.available_width();
@@ -15,12 +15,12 @@ pub(crate) fn form_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnc
         ui.set_max_width(w);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.label(egui::RichText::new(title.trim_end_matches(':')).strong());
-        ui.add_space(4.0);
+        ui.add_space(2.0);
         ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         add_contents(ui);
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 }
 
 /// Deslizador con etiqueta superior y ancho adaptado a la tarjeta (evita empalmes).
@@ -35,13 +35,13 @@ pub(crate) fn labeled_slider<Num: egui::emath::Numeric>(
     ui.spacing_mut().slider_width = (ui.available_width() - 78.0).max(90.0);
     let changed = ui.add(egui::Slider::new(value, range)).changed();
     ui.spacing_mut().slider_width = prev;
-    ui.add_space(4.0);
+    ui.add_space(2.0);
     changed
 }
 
 /// Botón de navegación estilo lista lateral de Preferencias del Sistema de KDE.
 pub(crate) fn sidebar_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> bool {
-    let row_h = (ui.text_style_height(&egui::TextStyle::Body) * 2.1).max(32.0);
+    let row_h = (ui.text_style_height(&egui::TextStyle::Body) * 1.9).max(28.0);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::click());
 

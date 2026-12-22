@@ -219,6 +219,13 @@ impl AppCatalog {
         Self { icon_theme, by_id }
     }
 
+    /// Recarga el tema de iconos activo en Plasma y reescanea las entradas .desktop.
+    pub fn reload(&mut self) {
+        self.icon_theme = detect_kde_icon_theme();
+        tracing::info!(icon_theme = ?self.icon_theme, "Catálogo recargado tras cambio de tema de iconos");
+        self.by_id = scan_desktop_files(self.icon_theme.as_deref());
+    }
+
     pub fn resolve_pinned(&self, pinned_ids: &[String]) -> Vec<DesktopApp> {
         let mut resolved = Vec::new();
 
@@ -691,7 +698,14 @@ fn parse_desktop_file(
     let exec_binary = extract_exec_binary(&exec);
     let name = name.unwrap_or_else(|| stem.to_string());
     let icon_name = icon_name.unwrap_or_default();
-    let icon_path = resolve_icon_path(&icon_name, icon_theme);
+    let icon_path = resolve_app_icon_path(
+        &icon_name,
+        stem,
+        startup_wm_class.as_deref(),
+        exec_binary.as_deref(),
+        &name,
+        icon_theme,
+    );
 
     let mut actions = Vec::new();
     for act_id in declared_actions {
@@ -722,6 +736,105 @@ fn parse_desktop_file(
     })
 }
 
+fn is_fallback_icon_path(path: &Path, theme: &str) -> bool {
+    if theme.eq_ignore_ascii_case("hicolor") {
+        return false;
+    }
+    let s = path.to_string_lossy();
+    s.contains("/icons/hicolor/") || s.contains("/pixmaps/")
+}
+
+fn push_icon_candidate(out: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !out.iter().any(|c| c == trimmed) {
+        out.push(trimmed.to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !out.iter().any(|c| c == &lower) {
+        out.push(lower.clone());
+    }
+    for suffix in [
+        "-desktop",
+        "_desktop",
+        "-bin",
+        "-app",
+        "-electron",
+        "-client",
+        "-linux",
+    ] {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            if !stripped.is_empty() && !out.iter().any(|c| c == stripped) {
+                out.push(stripped.to_string());
+            }
+        }
+    }
+    if let Some(last_seg) = lower.rsplit('.').next() {
+        if !last_seg.is_empty() && last_seg != lower && !out.iter().any(|c| c == last_seg) {
+            out.push(last_seg.to_string());
+        }
+    }
+}
+
+fn resolve_app_icon_path(
+    icon_name: &str,
+    stem: &str,
+    startup_wm_class: Option<&str>,
+    exec_binary: Option<&str>,
+    app_name: &str,
+    icon_theme: Option<&str>,
+) -> Option<PathBuf> {
+    let direct = Path::new(icon_name);
+    let direct_exists = !icon_name.is_empty() && direct.is_absolute() && direct.exists();
+
+    let mut candidates = Vec::new();
+    if direct_exists {
+        if let Some(file_stem) = direct.file_stem().and_then(|s| s.to_str()) {
+            push_icon_candidate(&mut candidates, file_stem);
+        }
+    } else {
+        push_icon_candidate(&mut candidates, icon_name);
+    }
+    push_icon_candidate(&mut candidates, stem);
+    if let Some(wm) = startup_wm_class {
+        push_icon_candidate(&mut candidates, wm);
+    }
+    if let Some(bin) = exec_binary {
+        push_icon_candidate(&mut candidates, bin);
+    }
+    let slug = app_name.trim().to_ascii_lowercase().replace(' ', "-");
+    push_icon_candidate(&mut candidates, &slug);
+
+    let mut fallback: Option<PathBuf> = None;
+    if let Some(theme) = icon_theme {
+        for cand in &candidates {
+            if let Some(found) = freedesktop_icons::lookup(cand)
+                .with_size(128)
+                .with_theme(theme)
+                .find()
+            {
+                if !is_fallback_icon_path(&found, theme) {
+                    return Some(found);
+                }
+                if fallback.is_none() {
+                    fallback = Some(found);
+                }
+            }
+        }
+    }
+
+    if direct_exists {
+        return Some(direct.to_path_buf());
+    }
+    if fallback.is_some() {
+        return fallback;
+    }
+
+    resolve_icon_path(icon_name, icon_theme)
+}
+
 fn resolve_icon_path(icon_name: &str, icon_theme: Option<&str>) -> Option<PathBuf> {
     if icon_name.is_empty() {
         return None;
@@ -736,7 +849,6 @@ fn resolve_icon_path(icon_name: &str, icon_theme: Option<&str>) -> Option<PathBu
         if let Some(found) = freedesktop_icons::lookup(icon_name)
             .with_size(128)
             .with_theme(theme)
-            .with_cache()
             .find()
         {
             return Some(found);
@@ -745,7 +857,6 @@ fn resolve_icon_path(icon_name: &str, icon_theme: Option<&str>) -> Option<PathBu
 
     freedesktop_icons::lookup(icon_name)
         .with_size(128)
-        .with_cache()
         .find()
 }
 

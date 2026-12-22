@@ -84,8 +84,8 @@ pub(crate) fn configure_system_font(ctx: &egui::Context, language: dock_core::La
         ctx.set_fonts(fonts);
     }
 
-    // Convertir tamaño en puntos (pt) de KDE a píxeles lógicos de egui (96 DPI base)
-    let base_px = (size_pt * (96.0 / 72.0)).clamp(11.0, 22.0);
+    // Escala compacta inspirada en Kirigami (evita controles sobredimensionados)
+    let base_px = (size_pt * 1.24).clamp(11.0, 16.0);
     ctx.style_mut(|style| {
         style.text_styles.insert(
             egui::TextStyle::Small,
@@ -107,9 +107,9 @@ pub(crate) fn configure_system_font(ctx: &egui::Context, language: dock_core::La
             egui::TextStyle::Heading,
             egui::FontId::proportional(base_px * 1.22),
         );
-        style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.interact_size.y = (base_px * 1.75).max(24.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        style.spacing.button_padding = egui::vec2(9.0, 4.0);
+        style.spacing.interact_size.y = (base_px * 1.55).max(21.0);
     });
 }
 
@@ -210,8 +210,14 @@ pub(crate) fn apply_kde_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.bg_fill = control_hover;
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, accent);
     visuals.widgets.hovered.rounding = egui::Rounding::same(6.0);
-    visuals.widgets.active.bg_fill = accent;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, accent_fg);
+    // .strong() usa active.fg_stroke; garantizar alto contraste independiente del acento
+    let strong_fg = if dark {
+        blend_color(fg, egui::Color32::WHITE, 0.22)
+    } else {
+        blend_color(fg, egui::Color32::BLACK, 0.18)
+    };
+    visuals.widgets.active.bg_fill = blend_color(control_hover, accent, 0.35);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, strong_fg);
     visuals.widgets.active.rounding = egui::Rounding::same(6.0);
 
     visuals.selection.bg_fill = accent;
@@ -219,4 +225,82 @@ pub(crate) fn apply_kde_theme(ctx: &egui::Context) {
     visuals.window_rounding = egui::Rounding::same(10.0);
 
     ctx.set_visuals(visuals);
+}
+
+fn fc_weight_to_css(fc_w: i32) -> (u16, &'static str) {
+    match fc_w {
+        ..=20 => (100, "Thin"),
+        21..=45 => (200, "ExtraLight"),
+        46..=65 => (300, "Light"),
+        66..=90 => (400, "Regular"),
+        91..=140 => (500, "Medium"),
+        141..=190 => (600, "SemiBold"),
+        191..=202 => (700, "Bold"),
+        203..=208 => (800, "ExtraBold"),
+        _ => (900, "Black"),
+    }
+}
+
+pub(crate) fn weight_label(weight: u16) -> &'static str {
+    match weight {
+        0..=150 => "Thin",
+        151..=250 => "ExtraLight",
+        251..=350 => "Light",
+        351..=450 => "Regular",
+        451..=550 => "Medium",
+        551..=650 => "SemiBold",
+        651..=750 => "Bold",
+        751..=850 => "ExtraBold",
+        _ => "Black",
+    }
+}
+
+/// Consulta los pesos realmente disponibles en `fc-list` para la fuente activa de Plasma.
+pub(crate) fn detect_available_font_weights() -> Vec<(u16, &'static str)> {
+    let (pattern, _) = detect_kde_font_info();
+    let family = pattern.split(':').next().unwrap_or("sans-serif").trim();
+    let mut found = std::collections::BTreeMap::<u16, &'static str>::new();
+
+    if let Ok(output) = std::process::Command::new("fc-list")
+        .args(["-f", "%{weight}\n", family])
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                let t = line.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                if let Some(inner) = t.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+                    let nums: Vec<i32> = inner
+                        .split_whitespace()
+                        .filter_map(|n| n.parse::<i32>().ok())
+                        .collect();
+                    if let (Some(&lo), Some(&hi)) = (nums.first(), nums.last()) {
+                        for fc_w in [0, 40, 50, 80, 100, 180, 200, 205, 210] {
+                            if fc_w >= lo && fc_w <= hi {
+                                let (css, name) = fc_weight_to_css(fc_w);
+                                found.insert(css, name);
+                            }
+                        }
+                    }
+                } else if let Ok(fc_w) = t.parse::<i32>() {
+                    let (css, name) = fc_weight_to_css(fc_w);
+                    found.insert(css, name);
+                }
+            }
+        }
+    }
+
+    if found.is_empty() {
+        return vec![
+            (300, "Light"),
+            (400, "Regular"),
+            (500, "Medium"),
+            (600, "SemiBold"),
+            (700, "Bold"),
+        ];
+    }
+    found.into_iter().collect()
 }

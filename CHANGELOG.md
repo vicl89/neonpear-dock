@@ -2,6 +2,17 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.1.0] - 2026-12-22
+### Añadido
+- **Tipografía independiente para etiquetas y *stacks***: controles dedicados en *Apariencia* para ajustar tamaño (`px`), peso real disponible en el sistema (detectado dinámicamente con `fc-list`), cursiva y subrayado por separado en *tooltips* y vistas de carpeta (abanico, cuadrícula y lista), manteniendo la carga de fuentes mediante `mmap`.
+- **Escala de miniaturas de ventana (`100%`–`150%`)**: nuevo deslizador en *Comportamiento* que escala las tarjetas de vista previa y solicita una resolución proporcional a `KWin ScreenShot2` para evitar desenfoque y recortes.
+- **Recarga en vivo de temas de íconos**: vigilancia de `kdeglobals` mediante `inotify` para aplicar cambios de tema de íconos en caliente sin reiniciar el dock.
+
+### Mejorado
+- **Interfaz de `dock-settings`**: nuevas proporciones de ventana, tarjetas en dos columnas y contraste de encabezados optimizado para esquemas claros, oscuros y personalizados de KDE Plasma.
+- **Resolución de íconos temáticos**: mejor emparejamiento de íconos del tema activo para aplicaciones con rutas absolutas o identificadores no estándar (como Deezer).
+- **Cobertura de pruebas**: ampliada a 44 pruebas unitarias en el workspace incluyendo escalado de `PreviewLayout` e integridad de traducciones en los 9 idiomas.
+
 ## [1.0.1] - 2026-12-19
 
 ### Performance

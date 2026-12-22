@@ -71,6 +71,7 @@ impl FanStackPipeline {
                     ph as f32,
                     15.4 * scale,
                     text_color,
+                    self.text_style,
                 );
                 let label_sprite = self.upload_sprite(device, queue, tw, th, pm.data());
                 self.baked_slots.push(BakedSlot {
@@ -109,6 +110,7 @@ impl FanStackPipeline {
                     ph as f32,
                     12.0 * scale,
                     text_color,
+                    self.text_style,
                 );
                 self.more_label = Some(self.upload_sprite(device, queue, tw, th, lpm.data()));
             } else {
@@ -262,6 +264,7 @@ impl FanStackPipeline {
                 (layout.header_rect[3]).max(16.0) * scale,
                 17.0 * scale,
                 title_color,
+                self.text_style,
             );
             self.grid_bg = Some(self.upload_sprite(device, queue, bg_w, bg_h, bg_pm.data()));
 
@@ -282,6 +285,7 @@ impl FanStackPipeline {
                     bph as f32,
                     14.5 * scale,
                     text_color,
+                    self.text_style,
                 );
                 self.back_button = Some(self.upload_sprite(device, queue, bpw, bph, bpm.data()));
             } else {
@@ -318,6 +322,7 @@ impl FanStackPipeline {
                     ph as f32,
                     14.2 * scale,
                     text_color,
+                    self.text_style,
                 );
                 let label_sprite = self.upload_sprite(device, queue, pw, ph, pm.data());
                 self.baked_slots.push(BakedSlot {
@@ -346,6 +351,7 @@ impl FanStackPipeline {
                 ph as f32,
                 14.2 * scale,
                 text_color,
+                self.text_style,
             );
             self.more_label = Some(self.upload_sprite(device, queue, pw, ph, lpm.data()));
             self.baked_key = Some(key);
@@ -559,6 +565,7 @@ impl FanStackPipeline {
                     bph as f32,
                     14.2 * scale,
                     text_color,
+                    self.text_style,
                 );
                 self.back_button = Some(self.upload_sprite(device, queue, bpw, bph, bpm.data()));
             } else {
@@ -597,6 +604,7 @@ impl FanStackPipeline {
                     ph as f32,
                     14.2 * scale,
                     text_color,
+                    self.text_style,
                 );
                 if item.is_dir {
                     draw_list_folder_arrow(&mut pm, scale, text_color);
@@ -624,6 +632,7 @@ impl FanStackPipeline {
                 ph as f32,
                 15.4 * scale,
                 text_color,
+                self.text_style,
             );
             self.more_label = Some(self.upload_sprite(device, queue, pw, ph, lpm.data()));
             self.baked_key = Some(key);

@@ -61,6 +61,7 @@ impl PreviewLayout {
         pill_rect: [f32; 4],
         canvas_size: (u32, u32),
         position: DockPosition,
+        preview_scale: f32,
     ) -> Option<Self> {
         if windows.is_empty() {
             return None;
@@ -69,25 +70,34 @@ impl PreviewLayout {
         let ch = canvas_size.1 as f32;
         let visible = windows.len().min(6);
         let vertical_stack = position.is_vertical();
+        let ps = preview_scale.clamp(1.0, 1.5);
+        let scaled_card_w = (PREVIEW_CARD_W * ps).round();
+        let scaled_card_h = (PREVIEW_CARD_H * ps).round();
 
-        let (box_w, box_h) = if vertical_stack {
-            let w = PREVIEW_CARD_W + PREVIEW_PAD * 2.0;
-            let h = PREVIEW_PAD * 2.0
-                + (visible as f32) * PREVIEW_CARD_H
-                + (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP;
-            (w, h)
-        } else {
-            let max_w = (cw - 24.0).max(PREVIEW_CARD_W + PREVIEW_PAD * 2.0);
-            let card_w = ((max_w
+        let (card_w, card_h, box_w, box_h) = if vertical_stack {
+            let max_h = (ch - 24.0).max(scaled_card_h + PREVIEW_PAD * 2.0);
+            let ch_card = ((max_h
                 - PREVIEW_PAD * 2.0
                 - (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP)
                 / (visible as f32))
-                .clamp(144.0, PREVIEW_CARD_W);
-            let w = PREVIEW_PAD * 2.0
-                + (visible as f32) * card_w
+                .clamp(112.0, scaled_card_h);
+            let w = scaled_card_w + PREVIEW_PAD * 2.0;
+            let h = PREVIEW_PAD * 2.0
+                + (visible as f32) * ch_card
                 + (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP;
-            let h = PREVIEW_CARD_H + PREVIEW_PAD * 2.0;
-            (w, h)
+            (scaled_card_w, ch_card, w, h)
+        } else {
+            let max_w = (cw - 24.0).max(scaled_card_w + PREVIEW_PAD * 2.0);
+            let cw_card = ((max_w
+                - PREVIEW_PAD * 2.0
+                - (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP)
+                / (visible as f32))
+                .clamp(144.0, scaled_card_w);
+            let w = PREVIEW_PAD * 2.0
+                + (visible as f32) * cw_card
+                + (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP;
+            let h = scaled_card_h + PREVIEW_PAD * 2.0;
+            (cw_card, scaled_card_h, w, h)
         };
 
         let [px, py, pw, ph] = pill_rect;
@@ -114,19 +124,12 @@ impl PreviewLayout {
             }
         };
 
-        let card_w = if vertical_stack {
-            PREVIEW_CARD_W
-        } else {
-            (box_w - PREVIEW_PAD * 2.0 - (visible.saturating_sub(1) as f32) * PREVIEW_CARD_GAP)
-                / (visible as f32)
-        };
-
         let mut cards = Vec::with_capacity(visible);
         for (i, w) in windows.iter().take(visible).enumerate() {
             let (cx, cy) = if vertical_stack {
                 (
                     bx + PREVIEW_PAD,
-                    by + PREVIEW_PAD + (i as f32) * (PREVIEW_CARD_H + PREVIEW_CARD_GAP),
+                    by + PREVIEW_PAD + (i as f32) * (card_h + PREVIEW_CARD_GAP),
                 )
             } else {
                 (
@@ -144,14 +147,14 @@ impl PreviewLayout {
                 cx + 6.0,
                 cy + PREVIEW_HEADER_H,
                 (card_w - 12.0).max(16.0),
-                (PREVIEW_CARD_H - PREVIEW_HEADER_H - 6.0).max(16.0),
+                (card_h - PREVIEW_HEADER_H - 6.0).max(16.0),
             ];
             cards.push(PreviewCardSlot {
                 window_id: w.id,
                 title: w.title.clone(),
                 active: w.active,
                 minimized: w.minimized,
-                rect: [cx, cy, card_w, PREVIEW_CARD_H],
+                rect: [cx, cy, card_w, card_h],
                 close_rect,
                 thumb_rect,
             });
@@ -209,6 +212,7 @@ mod preview_layout_tests {
             [300.0, 900.0, 400.0, 64.0],
             (1920, 1080),
             DockPosition::Bottom,
+            1.0,
         );
         assert!(layout.is_none());
     }
@@ -223,6 +227,7 @@ mod preview_layout_tests {
             [600.0, 990.0, 720.0, 64.0],
             (1920, 1080),
             DockPosition::Bottom,
+            1.0,
         )
         .expect("debe calcular layout");
         assert_eq!(layout.cards.len(), 6);
@@ -239,6 +244,7 @@ mod preview_layout_tests {
             [400.0, 900.0, 400.0, 64.0],
             (1280, 1000),
             DockPosition::Bottom,
+            1.0,
         )
         .unwrap();
         assert!(bottom.box_rect[1] + bottom.box_rect[3] <= 900.0);
@@ -251,6 +257,7 @@ mod preview_layout_tests {
             [400.0, 12.0, 400.0, 64.0],
             (1280, 1000),
             DockPosition::Top,
+            1.0,
         )
         .unwrap();
         assert!(top.box_rect[1] >= 12.0 + 64.0);
@@ -262,6 +269,7 @@ mod preview_layout_tests {
             [12.0, 300.0, 64.0, 400.0],
             (1280, 1000),
             DockPosition::Left,
+            1.0,
         )
         .unwrap();
         assert!(left.box_rect[0] >= 12.0 + 64.0);
@@ -274,6 +282,7 @@ mod preview_layout_tests {
             [1200.0, 300.0, 64.0, 400.0],
             (1280, 1000),
             DockPosition::Right,
+            1.0,
         )
         .unwrap();
         assert!(right.box_rect[0] + right.box_rect[2] <= 1200.0);
@@ -290,6 +299,7 @@ mod preview_layout_tests {
             [440.0, 900.0, 400.0, 64.0],
             (1280, 1000),
             DockPosition::Bottom,
+            1.0,
         )
         .unwrap();
 
@@ -318,6 +328,7 @@ mod preview_layout_tests {
             [0.0, 900.0, 400.0, 64.0],
             (1280, 1000),
             DockPosition::Bottom,
+            1.0,
         )
         .unwrap();
         assert!(left_edge.box_rect[0] >= 12.0);
@@ -329,8 +340,37 @@ mod preview_layout_tests {
             [880.0, 900.0, 400.0, 64.0],
             (1280, 1000),
             DockPosition::Bottom,
+            1.0,
         )
         .unwrap();
         assert!(right_edge.box_rect[0] + right_edge.box_rect[2] <= 1280.0 - 12.0 + 0.01);
+    }
+
+    #[test]
+    fn compute_scales_cards_and_thumbnails_between_100_and_150_percent() {
+        let windows = sample_windows(1);
+        let base = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            640.0,
+            [440.0, 900.0, 400.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+            1.0,
+        )
+        .unwrap();
+        let big = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            640.0,
+            [440.0, 900.0, 400.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+            1.5,
+        )
+        .unwrap();
+        assert!(big.cards[0].rect[2] > base.cards[0].rect[2] * 1.45);
+        assert!(big.cards[0].rect[3] > base.cards[0].rect[3] * 1.45);
+        assert!(big.cards[0].thumb_rect[3] > base.cards[0].thumb_rect[3]);
     }
 }

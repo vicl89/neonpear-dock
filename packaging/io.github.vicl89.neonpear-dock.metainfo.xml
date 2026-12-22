@@ -51,6 +51,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.1.0" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Independent typography settings (size, real system weights via fc-list, italic, and underline) for tooltips and folder stacks while keeping mmap font loading.</li>
+          <li>Configurable window preview thumbnail scale (100%–150%) with proportional KWin ScreenShot2 capture resolution.</li>
+          <li>Live icon theme reloading via inotify and improved theme icon resolution for non-standard apps.</li>
+          <li>Refined settings window proportions, column layout, and heading contrast across all Plasma color schemes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-19">
       <description>
         <ul>

@@ -880,6 +880,7 @@ impl LayerShellHandler for DockApp {
             } {
                 Ok(mut r) => {
                     r.sync_icons(&self.entries, icon_px);
+                    r.set_text_styles(self.config.tooltip_text, self.config.stack_text);
                     self.renderer = Some(r);
                 }
                 Err(e) => {

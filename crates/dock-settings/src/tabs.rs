@@ -3,6 +3,7 @@ use dock_core::{BlurMode, DockPosition, GlassTheme, HideMode, Language};
 use eframe::egui;
 
 use crate::system::detect_connected_monitors;
+use crate::theme::weight_label;
 use crate::widgets::{form_card, labeled_slider};
 use crate::{SettingsApp, Tab};
 
@@ -189,6 +190,38 @@ impl SettingsApp {
                         });
                 });
             });
+
+            form_card(&mut cols[1], t.sec_typography, |ui| {
+                ui.label(egui::RichText::new(t.typo_tooltips).strong());
+                if text_style_controls(
+                    ui,
+                    "tooltip_weight",
+                    &mut self.config.tooltip_text,
+                    &self.available_weights,
+                    t.typo_size,
+                    t.typo_weight,
+                    t.typo_italic,
+                    t.typo_underline,
+                ) {
+                    self.dirty = true;
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t.typo_stacks).strong());
+                if text_style_controls(
+                    ui,
+                    "stack_weight",
+                    &mut self.config.stack_text,
+                    &self.available_weights,
+                    t.typo_size,
+                    t.typo_weight,
+                    t.typo_italic,
+                    t.typo_underline,
+                ) {
+                    self.dirty = true;
+                }
+            });
         });
     }
 
@@ -362,6 +395,20 @@ impl SettingsApp {
                 ui.add_enabled_ui(self.config.show_window_previews, |ui| {
                     ui.indent("aero_peek_indent", |ui| {
                         if ui.checkbox(&mut self.config.aero_peek, t.aero_peek).changed() {
+                            self.dirty = true;
+                        }
+                        ui.add_space(4.0);
+                        ui.label(t.window_preview_scale);
+                        let mut pct = (self.config.window_preview_scale.clamp(1.0, 1.5) * 100.0).round();
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut pct, 100.0..=150.0)
+                                    .step_by(5.0)
+                                    .suffix("%"),
+                            )
+                            .changed()
+                        {
+                            self.config.window_preview_scale = (pct / 100.0).clamp(1.0, 1.5);
                             self.dirty = true;
                         }
                     });
@@ -583,4 +630,45 @@ impl SettingsApp {
             ui.label(egui::RichText::new(t.about_footer).small().weak());
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text_style_controls(
+    ui: &mut egui::Ui,
+    combo_id: &str,
+    style: &mut dock_core::TextStyleConfig,
+    available_weights: &[(u16, &'static str)],
+    size_label: &str,
+    weight_lbl: &str,
+    italic_lbl: &str,
+    underline_lbl: &str,
+) -> bool {
+    let mut changed = false;
+    if labeled_slider(ui, size_label, &mut style.size_px, 9.0..=24.0) {
+        changed = true;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(weight_lbl);
+        let current_name = available_weights
+            .iter()
+            .find(|(w, _)| *w == style.weight)
+            .map_or_else(|| weight_label(style.weight), |(_, n)| *n);
+        egui::ComboBox::from_id_salt(combo_id)
+            .width(105.0)
+            .selected_text(current_name)
+            .show_ui(ui, |ui| {
+                for &(w, name) in available_weights {
+                    if ui.selectable_value(&mut style.weight, w, name).changed() {
+                        changed = true;
+                    }
+                }
+            });
+        if ui.checkbox(&mut style.italic, italic_lbl).changed() {
+            changed = true;
+        }
+        if ui.checkbox(&mut style.underline, underline_lbl).changed() {
+            changed = true;
+        }
+    });
+    changed
 }

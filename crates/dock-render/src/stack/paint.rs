@@ -1,5 +1,5 @@
 use std::path::Path;
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight};
 
 pub(super) const ARROW_LIST_FOLDER_SVG: &[u8] = include_bytes!("../../assets/arrow_list_folder.svg");
 use resvg::tiny_skia::{BlendMode, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, PixmapRef, Transform};
@@ -136,16 +136,24 @@ pub(super) fn draw_text_centered(
     box_h: f32,
     font_size: f32,
     color: Color,
+    text_style: dock_core::TextStyleConfig,
 ) {
-    let metrics = Metrics::new(font_size, font_size * 1.25);
+    let ratio = text_style.size_px.clamp(9.0, 26.0) / 14.2;
+    let effective_size = (font_size * ratio).clamp(8.0, box_h.max(10.0) * 0.92);
+    let metrics = Metrics::new(effective_size, effective_size * 1.25);
     let mut buffer = Buffer::new(font_system, metrics);
     let _ = max_w;
     buffer.set_size(font_system, None, Some(box_h));
-    let attrs = Attrs::new().family(Family::SansSerif).weight(Weight::MEDIUM);
+    let weight = Weight(text_style.weight.clamp(100, 900));
+    let slant = if text_style.italic { Style::Italic } else { Style::Normal };
+    let attrs = Attrs::new()
+        .family(Family::SansSerif)
+        .weight(weight)
+        .style(slant);
     buffer.set_text(font_system, text, attrs, Shaping::Advanced);
     buffer.shape_until_scroll(font_system, false);
 
-    let y_offset = (box_h - font_size * 1.2) * 0.5;
+    let y_offset = (box_h - effective_size * 1.2) * 0.5;
     let pw = pixmap.width() as i32;
     let ph = pixmap.height() as i32;
     let data = pixmap.data_mut();
@@ -171,6 +179,38 @@ pub(super) fn draw_text_centered(
         data[idx + 2] = (sb + data[idx + 2] as f32 * inv).min(255.0) as u8;
         data[idx + 3] = ((sa * 255.0) + data[idx + 3] as f32 * inv).min(255.0) as u8;
     });
+
+    if text_style.underline {
+        let u_thick = (effective_size * 0.075).round().max(1.0) as i32;
+        let sa = color.a() as f32 / 255.0;
+        let inv = 1.0 - sa;
+        let sr = (color.r() as f32) * sa;
+        let sg = (color.g() as f32) * sa;
+        let sb = (color.b() as f32) * sa;
+        let ox = x.round() as i32;
+        let oy = (y + y_offset).round() as i32;
+        for run in buffer.layout_runs() {
+            let line_w = run.line_w.min(max_w).ceil() as i32;
+            let uy = oy + (run.line_y + (effective_size * 0.14).max(1.5)).round() as i32;
+            for dy in 0..u_thick {
+                let py = uy + dy;
+                if py < 0 || py >= ph {
+                    continue;
+                }
+                for dx in 0..line_w {
+                    let px = ox + dx;
+                    if px < 0 || px >= pw {
+                        continue;
+                    }
+                    let idx = ((py * pw + px) * 4) as usize;
+                    data[idx] = (sr + data[idx] as f32 * inv).min(255.0) as u8;
+                    data[idx + 1] = (sg + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                    data[idx + 2] = (sb + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                    data[idx + 3] = ((sa * 255.0) + data[idx + 3] as f32 * inv).min(255.0) as u8;
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn truncate_single_line(text: &str, max_chars: usize) -> String {

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight};
 use dock_core::physics::TooltipSlot;
 use dock_core::DockPosition;
 use wgpu::util::DeviceExt;
@@ -155,7 +155,7 @@ impl TooltipPipeline {
         is_dark: f32,
         scale_factor: f32,
         tooltip: Option<&TooltipSlot>,
-    
+        text_style: dock_core::TextStyleConfig,
         font_system: &mut FontSystem,
         swash_cache: &mut SwashCache,
     ) -> bool {
@@ -191,6 +191,7 @@ impl TooltipPipeline {
                 dark,
                 slot.position,
                 s,
+                text_style,
             );
 
             let tex_size = wgpu::Extent3d {
@@ -329,14 +330,20 @@ fn rasterize_tooltip(
     dark: bool,
     position: DockPosition,
     scale: f32,
+    text_style: dock_core::TextStyleConfig,
 ) -> RasterizedTooltip {
-    let font_size = 13.0 * scale;
-    let line_height = (17.0 * scale).round();
+    let font_size = text_style.size_px.clamp(9.0, 28.0) * scale;
+    let line_height = (font_size * 1.32).round().max(font_size + 2.0);
     let metrics = Metrics::new(font_size, line_height);
 
     let mut buffer = Buffer::new(font_system, metrics);
     buffer.set_size(font_system, None, None);
-    let attrs = Attrs::new().family(Family::SansSerif).weight(Weight::MEDIUM);
+    let weight = Weight(text_style.weight.clamp(100, 900));
+    let slant = if text_style.italic { Style::Italic } else { Style::Normal };
+    let attrs = Attrs::new()
+        .family(Family::SansSerif)
+        .weight(weight)
+        .style(slant);
     buffer.set_text(font_system, label, attrs, Shaping::Advanced);
     buffer.shape_until_scroll(font_system, false);
 
@@ -510,6 +517,34 @@ fn rasterize_tooltip(
             }
         }
     });
+
+    if text_style.underline {
+        let u_thick = (font_size * 0.075).round().max(1.0) as i32;
+        let u_src = [
+            text_color.r() as f32 / 255.0,
+            text_color.g() as f32 / 255.0,
+            text_color.b() as f32 / 255.0,
+            text_color.a() as f32 / 255.0,
+        ];
+        for run in buffer.layout_runs() {
+            let line_w = run.line_w.ceil() as i32;
+            let uy = oy + (run.line_y + (font_size * 0.14).max(1.5 * scale)).round() as i32;
+            for dy in 0..u_thick {
+                let py = uy + dy;
+                if py < 0 || py >= height as i32 {
+                    continue;
+                }
+                for dx in 0..line_w {
+                    let px = ox + dx;
+                    if px < 0 || px >= width as i32 {
+                        continue;
+                    }
+                    let idx = (py as u32 * width + px as u32) as usize;
+                    canvas[idx] = blend_over(canvas[idx], u_src);
+                }
+            }
+        }
+    }
 
     let mut rgba_premul = Vec::with_capacity((width * height * 4) as usize);
     for px in canvas {

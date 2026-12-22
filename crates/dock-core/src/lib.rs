@@ -85,6 +85,45 @@ struct LegacyConfigHints {
     auto_hide: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextStyleConfig {
+    pub size_px: f32,
+    pub weight: u16,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+impl TextStyleConfig {
+    pub fn default_tooltip() -> Self {
+        Self {
+            size_px: 13.0,
+            weight: 500,
+            italic: false,
+            underline: false,
+        }
+    }
+
+    pub fn default_stack() -> Self {
+        Self {
+            size_px: 14.2,
+            weight: 500,
+            italic: false,
+            underline: false,
+        }
+    }
+}
+
+impl Default for TextStyleConfig {
+    fn default() -> Self {
+        Self::default_tooltip()
+    }
+}
+
+fn default_window_preview_scale() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
@@ -101,6 +140,8 @@ pub struct DockConfig {
     pub show_tooltips: bool,
     pub show_window_previews: bool,
     pub aero_peek: bool,
+    #[serde(default = "default_window_preview_scale")]
+    pub window_preview_scale: f32,
     pub hide_mode: HideMode,
     pub auto_hide_delay_ms: u64,
     pub active_apps_only: bool,
@@ -126,6 +167,10 @@ pub struct DockConfig {
     pub border_intensity: f32,
     pub custom_tint: [u8; 3],
     pub language: Language,
+    #[serde(default = "TextStyleConfig::default_tooltip")]
+    pub tooltip_text: TextStyleConfig,
+    #[serde(default = "TextStyleConfig::default_stack")]
+    pub stack_text: TextStyleConfig,
     pub pinned_apps: Vec<String>,
 }
 
@@ -145,6 +190,7 @@ impl Default for DockConfig {
             show_tooltips: true,
             show_window_previews: true,
             aero_peek: true,
+            window_preview_scale: 1.0,
             hide_mode: HideMode::DodgeWindows,
             auto_hide_delay_ms: 450,
             active_apps_only: false,
@@ -170,6 +216,8 @@ impl Default for DockConfig {
             border_intensity: 1.0,
             custom_tint: [30, 30, 46],
             language: Language::Auto,
+            tooltip_text: TextStyleConfig::default_tooltip(),
+            stack_text: TextStyleConfig::default_stack(),
             pinned_apps: vec![
                 "org.kde.dolphin".into(),
                 "kitty".into(),

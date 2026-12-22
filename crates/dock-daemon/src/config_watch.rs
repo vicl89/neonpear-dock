@@ -31,7 +31,9 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
     let kdeglobals_path_cb = kdeglobals_path.clone();
     let mut last_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_font_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
+    let mut last_icon_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_kde_font = read_kde_font_line(&kdeglobals_path);
+    let mut last_icon_theme = dock_core::desktop::detect_kde_icon_theme();
 
     let mut watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
         let Ok(event) = res else { return };
@@ -68,12 +70,22 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
             .iter()
             .any(|p| p.file_name().is_some_and(|n| n == "kdeglobals"));
 
-        if touches_kdeglobals && last_font_reload.elapsed() >= Duration::from_millis(200) {
-            let current_font = read_kde_font_line(&kdeglobals_path_cb);
-            if current_font.is_some() && current_font != last_kde_font {
-                last_kde_font = current_font;
-                last_font_reload = Instant::now();
-                let _ = tx.send(SystemEvent::SystemFontChanged);
+        if touches_kdeglobals {
+            if last_font_reload.elapsed() >= Duration::from_millis(200) {
+                let current_font = read_kde_font_line(&kdeglobals_path_cb);
+                if current_font.is_some() && current_font != last_kde_font {
+                    last_kde_font = current_font;
+                    last_font_reload = Instant::now();
+                    let _ = tx.send(SystemEvent::SystemFontChanged);
+                }
+            }
+            if last_icon_reload.elapsed() >= Duration::from_millis(200) {
+                let current_icon_theme = dock_core::desktop::detect_kde_icon_theme();
+                if current_icon_theme != last_icon_theme {
+                    last_icon_theme = current_icon_theme;
+                    last_icon_reload = Instant::now();
+                    let _ = tx.send(SystemEvent::IconThemeChanged);
+                }
             }
         }
     }) {

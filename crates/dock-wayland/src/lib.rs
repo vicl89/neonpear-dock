@@ -95,6 +95,7 @@ pub enum SystemEvent {
     ConfigReloaded(DockConfig),
     PinDesktopFiles(Vec<String>),
     SystemFontChanged,
+    IconThemeChanged,
     WindowThumbnailReady {
         window_id: u64,
         thumbnail: dock_core::preview::PreviewThumbnail,
@@ -866,6 +867,9 @@ pub fn run_wayland_loop(
                             .window_tracker
                             .set_filter_current_desktop(new_config.current_desktop_only);
                         state.config = new_config;
+                        if let Some(renderer) = state.renderer.as_mut() {
+                            renderer.set_text_styles(state.config.tooltip_text, state.config.stack_text);
+                        }
                         if monitor_changed {
                             state.apply_monitor_config();
                         }
@@ -887,6 +891,17 @@ pub fn run_wayland_loop(
                         tracing::info!("Tipografía del sistema modificada en kdeglobals; recargando fuentes");
                         if let Some(renderer) = state.renderer.as_mut() {
                             renderer.reload_system_font();
+                        }
+                        state.sync_dock_state();
+                        state.request_redraw();
+                        let _ = state.conn.flush();
+                    }
+                    SystemEvent::IconThemeChanged => {
+                        tracing::info!("Tema de iconos modificado en kdeglobals; recargando catálogo y texturas");
+                        state.catalog.reload();
+                        state.pinned_apps = state.catalog.resolve_pinned(&state.config.pinned_apps);
+                        if let Some(renderer) = state.renderer.as_mut() {
+                            renderer.clear_icon_cache();
                         }
                         state.sync_dock_state();
                         state.request_redraw();

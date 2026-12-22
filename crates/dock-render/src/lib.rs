@@ -96,6 +96,8 @@ pub struct DockRenderer {
     texture_cache: HashMap<String, CachedIconTexture>,
     cached_icon_px: u32,
     active_icon_keys: Vec<String>,
+    tooltip_text_style: dock_core::TextStyleConfig,
+    stack_text_style: dock_core::TextStyleConfig,
 }
 
 fn detect_kde_font() -> Option<(String, Option<std::path::PathBuf>)> {
@@ -165,7 +167,21 @@ fn is_variable_font(bytes: &[u8]) -> bool {
     false
 }
 
-fn build_minimal_font_system() -> cosmic_text::FontSystem {
+fn fc_weight_name(weight: u16) -> &'static str {
+    match weight {
+        0..=150 => "thin",
+        151..=250 => "extralight",
+        251..=350 => "light",
+        351..=450 => "regular",
+        451..=550 => "medium",
+        551..=650 => "semibold",
+        651..=750 => "bold",
+        751..=850 => "extrabold",
+        _ => "black",
+    }
+}
+
+fn build_minimal_font_system(extra_styles: &[dock_core::TextStyleConfig]) -> cosmic_text::FontSystem {
     let locale = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LANG"))
         .ok()
@@ -235,11 +251,20 @@ fn build_minimal_font_system() -> cosmic_text::FontSystem {
         if let Some(path) = file_path {
             loaded_static |= load_path(path, false, &mut db, Some(&mut skipped_variable));
         }
-        for variant in [
+        let mut requested = vec![
             format!("{kde_family}:weight=regular:variable=false"),
             format!("{kde_family}:weight=medium:variable=false"),
             format!("{kde_family}:weight=bold:variable=false"),
-        ] {
+        ];
+        for st in extra_styles {
+            let w = fc_weight_name(st.weight);
+            let slant = if st.italic { "italic" } else { "roman" };
+            let pat = format!("{kde_family}:weight={w}:slant={slant}:variable=false");
+            if !requested.contains(&pat) {
+                requested.push(pat);
+            }
+        }
+        for variant in requested {
             if let Some(path) = fc_match_file(&variant) {
                 loaded_static |= load_path(path, false, &mut db, Some(&mut skipped_variable));
             }
@@ -582,7 +607,10 @@ impl DockRenderer {
             gpu_icons: Vec::new(),
             dot_pipeline,
             divider_pipeline,
-            font_system: build_minimal_font_system(),
+            font_system: build_minimal_font_system(&[
+                dock_core::TextStyleConfig::default_tooltip(),
+                dock_core::TextStyleConfig::default_stack(),
+            ]),
             swash_cache: cosmic_text::SwashCache::new(),
             tooltip_pipeline,
             menu_pipeline,
@@ -593,6 +621,8 @@ impl DockRenderer {
             texture_cache: HashMap::new(),
             cached_icon_px: 0,
             active_icon_keys: Vec::new(),
+            tooltip_text_style: dock_core::TextStyleConfig::default_tooltip(),
+            stack_text_style: dock_core::TextStyleConfig::default_stack(),
         })
     }
 
@@ -764,9 +794,44 @@ impl DockRenderer {
         self.fan_stack_opacity = opacity;
     }
 
+    /// Vacía la caché de texturas de iconos (usado al cambiar el tema de iconos en KDE).
+    pub fn clear_icon_cache(&mut self) {
+        self.texture_cache.clear();
+    }
+
     /// Recarga la tipografía activa del sistema desde kdeglobals/fontconfig y limpia la caché de glifos.
+    pub fn set_text_styles(
+        &mut self,
+        tooltip: dock_core::TextStyleConfig,
+        stack: dock_core::TextStyleConfig,
+    ) {
+        let tooltip_changed = self.tooltip_text_style != tooltip;
+        let stack_changed = self.stack_text_style != stack;
+        if !tooltip_changed && !stack_changed {
+            return;
+        }
+        let need_font_reload = self.tooltip_text_style.weight != tooltip.weight
+            || self.tooltip_text_style.italic != tooltip.italic
+            || self.stack_text_style.weight != stack.weight
+            || self.stack_text_style.italic != stack.italic;
+        self.tooltip_text_style = tooltip;
+        self.stack_text_style = stack;
+        if need_font_reload {
+            self.font_system =
+                build_minimal_font_system(&[self.tooltip_text_style, self.stack_text_style]);
+            self.swash_cache = cosmic_text::SwashCache::new();
+        }
+        if tooltip_changed {
+            self.tooltip_pipeline.clear_cache();
+        }
+        if stack_changed {
+            self.stack_pipeline.set_text_style(stack);
+        }
+    }
+
     pub fn reload_system_font(&mut self) {
-        self.font_system = build_minimal_font_system();
+        self.font_system =
+            build_minimal_font_system(&[self.tooltip_text_style, self.stack_text_style]);
         self.swash_cache = cosmic_text::SwashCache::new();
         self.tooltip_pipeline.clear_cache();
         self.badge_pipeline.clear_cache();
@@ -935,7 +1000,8 @@ impl DockRenderer {
         let dot_count = self.dot_pipeline.prepare(&self.queue, res, is_dark, s, &layout.dots);
         let divider_count = self.divider_pipeline.prepare(&self.queue, res, is_dark, s, &layout.dividers);
         let tooltip_visible = self.tooltip_pipeline.prepare(&self.device, &self.queue, res, is_dark, s, layout.tooltip.as_ref(),
-        &mut self.font_system,
+            self.tooltip_text_style,
+            &mut self.font_system,
             &mut self.swash_cache,
     );
         let menu_visible = self.menu_pipeline.prepare(&self.device, &self.queue, res, is_dark, blur_active, s, layout.menu.as_ref(),

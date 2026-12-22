@@ -1,6 +1,6 @@
 # Hoja de Ruta — NeonPear Dock
 
-Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo en Wayland y bajo consumo de recursos.
+Plan de desarrollo desde `v0.6.0` hacia `v1.1.0`, priorizando rendimiento nativo en Wayland y bajo consumo de recursos.
 
 ## Próximas funciones
 
@@ -31,6 +31,10 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.0.0`, priorizando rendimiento nativo
 | **Dependencias y tests** | Limpiar crates o *features* innecesarias en `Cargo.toml` y ampliar pruebas unitarias en `dock-core` y `dock-wayland` (43 tests: migración, ordenación, i18n, matching, previews y DnD) | Media / Baja | `v1.0` | ✅ Completado |
 | **Rendimiento GPU** | Adoptar `wgpu::MemoryHints::MemoryUsage` en `DeviceDescriptor` (GTT reducido de ~141 MB a ~21 MB) | Baja / Baja | `v1.0` | ✅ Completado |
 | **Documentación** | Actualizar `README.md` con las novedades de `v0.6`–`v1.0` y preparar las notas finales de `v1.0.0` | Baja / Baja | `v1.0` | ✅ Completado |
+| **GUI / Ajustes** | Refactorizar proporciones de ventana, distribución en columnas y contraste de encabezados en `dock-settings` para todos los esquemas de color de KDE Plasma | Alta / Baja | `v1.1` | ✅ Completado |
+| **Íconos / Integración KDE** | Recarga en vivo de temas de íconos vía `inotify` y resolución mejorada de íconos temáticos para aplicaciones con identificadores o rutas no estándar (ej. Deezer) | Alta / Media | `v1.1` | ✅ Completado |
+| **Tipografía** | Configuración independiente de tamaño, peso real (`fc-list`), cursiva y subrayado para etiquetas (*tooltips*) y *stacks* (abanico/cuadrícula/lista), preservando carga `mmap` | Alta / Media | `v1.1` | ✅ Completado |
+| **Ventanas y Flujo** | Escala configurable de miniaturas de ventana (`100%`–`150%`) con captura proporcional en `KWin ScreenShot2` para conservar nitidez sin recortes | Media / Baja | `v1.1` | ✅ Completado |
 
 ## Fuera de alcance (Descartado)
 

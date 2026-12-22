@@ -8,7 +8,7 @@ use dock_core::DockConfig;
 use eframe::egui;
 
 use system::{is_autostart_enabled, sync_autostart_file};
-use theme::{apply_kde_theme, blend_color, configure_system_font};
+use theme::{apply_kde_theme, blend_color, configure_system_font, detect_available_font_weights};
 use widgets::sidebar_nav_item;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -26,6 +26,7 @@ struct SettingsApp {
     autostart: bool,
     dirty: bool,
     copied_email: bool,
+    available_weights: Vec<(u16, &'static str)>,
 }
 
 impl SettingsApp {
@@ -37,6 +38,7 @@ impl SettingsApp {
             autostart: is_autostart_enabled(),
             dirty: false,
             copied_email: false,
+            available_weights: detect_available_font_weights(),
         }
     }
 
@@ -64,7 +66,7 @@ impl eframe::App for SettingsApp {
         egui::TopBottomPanel::bottom("settings_footer")
             .frame(
                 egui::Frame::side_top_panel(&ctx.style())
-                    .inner_margin(egui::Margin::symmetric(14.0, 10.0)),
+                    .inner_margin(egui::Margin::symmetric(14.0, 8.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -94,7 +96,7 @@ impl eframe::App for SettingsApp {
         );
         egui::SidePanel::left("kde_sidebar")
             .resizable(false)
-            .exact_width(185.0)
+            .exact_width(170.0)
             .frame(
                 egui::Frame::none()
                     .fill(sidebar_bg)
@@ -129,7 +131,7 @@ impl eframe::App for SettingsApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::central_panel(&ctx.style())
-                    .inner_margin(egui::Margin::symmetric(18.0, 14.0)),
+                    .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
             )
             .show(ctx, |ui| {
                 let page_title = match self.tab {
@@ -155,8 +157,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(settings_strings(DockConfig::load_or_create().language).window_title)
             .with_app_id("neonpear-dock-settings")
-            .with_inner_size([960.0, 620.0])
-            .with_min_inner_size([760.0, 500.0]),
+            .with_inner_size([980.0, 660.0])
+            .with_min_inner_size([780.0, 580.0]),
         ..Default::default()
     };
     eframe::run_native(
