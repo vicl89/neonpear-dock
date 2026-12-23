@@ -208,6 +208,7 @@ impl DesktopApp {
 pub struct AppCatalog {
     icon_theme: Option<String>,
     by_id: HashMap<String, DesktopApp>,
+    icon_cache: std::cell::RefCell<HashMap<String, Option<PathBuf>>>,
 }
 
 impl AppCatalog {
@@ -216,14 +217,37 @@ impl AppCatalog {
         tracing::info!(?icon_theme, "Tema de iconos detectado en Plasma");
         let by_id = scan_desktop_files(icon_theme.as_deref());
         tracing::info!(total = by_id.len(), "Catálogo de aplicaciones .desktop cargado");
-        Self { icon_theme, by_id }
+        Self {
+            icon_theme,
+            by_id,
+            icon_cache: std::cell::RefCell::new(HashMap::new()),
+        }
     }
 
     /// Recarga el tema de iconos activo en Plasma y reescanea las entradas .desktop.
     pub fn reload(&mut self) {
         self.icon_theme = detect_kde_icon_theme();
         tracing::info!(icon_theme = ?self.icon_theme, "Catálogo recargado tras cambio de tema de iconos");
+        if let Ok(mut cache) = self.icon_cache.try_borrow_mut() {
+            cache.clear();
+        }
         self.by_id = scan_desktop_files(self.icon_theme.as_deref());
+    }
+
+    fn resolve_icon_cached(&self, icon_name: &str) -> Option<PathBuf> {
+        if icon_name.is_empty() {
+            return None;
+        }
+        if let Ok(cache) = self.icon_cache.try_borrow() {
+            if let Some(cached) = cache.get(icon_name) {
+                return cached.clone();
+            }
+        }
+        let resolved = resolve_icon_path(icon_name, self.icon_theme.as_deref());
+        if let Ok(mut cache) = self.icon_cache.try_borrow_mut() {
+            cache.insert(icon_name.to_string(), resolved.clone());
+        }
+        resolved
     }
 
     pub fn resolve_pinned(&self, pinned_ids: &[String]) -> Vec<DesktopApp> {
@@ -284,9 +308,10 @@ impl AppCatalog {
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or(window_app_id);
-        let icon_path = resolve_icon_path(window_app_id, self.icon_theme.as_deref())
-            .or_else(|| resolve_icon_path(short_name, self.icon_theme.as_deref()))
-            .or_else(|| resolve_icon_path(&key, self.icon_theme.as_deref()));
+        let icon_path = self
+            .resolve_icon_cached(window_app_id)
+            .or_else(|| self.resolve_icon_cached(short_name))
+            .or_else(|| self.resolve_icon_cached(&key));
 
         let display_name = if window_title.trim().is_empty() {
             short_name.to_string()
@@ -309,10 +334,10 @@ impl AppCatalog {
     /// Crea la entrada de la Papelera con el icono vacío o lleno del tema actual.
     pub fn trash_entry(&self, full: bool) -> DockEntry {
         let icon_path = if full {
-            resolve_icon_path("user-trash-full", self.icon_theme.as_deref())
-                .or_else(|| resolve_icon_path("user-trash", self.icon_theme.as_deref()))
+            self.resolve_icon_cached("user-trash-full")
+                .or_else(|| self.resolve_icon_cached("user-trash"))
         } else {
-            resolve_icon_path("user-trash", self.icon_theme.as_deref())
+            self.resolve_icon_cached("user-trash")
         };
 
         DockEntry {
@@ -326,9 +351,10 @@ impl AppCatalog {
 
     /// Crea una entrada de unidad extraíble montada (USB / tarjeta SD).
     pub fn mounted_drive_entry(&self, drive: &crate::MountedDrive) -> DockEntry {
-        let icon_path = resolve_icon_path(&drive.icon_name, self.icon_theme.as_deref())
-            .or_else(|| resolve_icon_path("drive-removable-media", self.icon_theme.as_deref()))
-            .or_else(|| resolve_icon_path("drive-harddisk-usb", self.icon_theme.as_deref()));
+        let icon_path = self
+            .resolve_icon_cached(&drive.icon_name)
+            .or_else(|| self.resolve_icon_cached("drive-removable-media"))
+            .or_else(|| self.resolve_icon_cached("drive-harddisk-usb"));
 
         DockEntry {
             key: format!("drive:{}", drive.block_path),
@@ -364,8 +390,9 @@ impl AppCatalog {
             "folder"
         };
 
-        let icon_path = resolve_icon_path(preferred_icon, self.icon_theme.as_deref())
-            .or_else(|| resolve_icon_path("folder", self.icon_theme.as_deref()));
+        let icon_path = self
+            .resolve_icon_cached(preferred_icon)
+            .or_else(|| self.resolve_icon_cached("folder"));
 
         DockEntry {
             key: format!("folder:{folder_path}"),
@@ -380,10 +407,11 @@ impl AppCatalog {
 
     /// Crea la entrada del botón Launchpad usando el icono del tema actual de Plasma.
     pub fn launchpad_entry(&self) -> DockEntry {
-        let icon_path = resolve_icon_path("view-app-grid", self.icon_theme.as_deref())
-            .or_else(|| resolve_icon_path("view-app-grid-symbolic", self.icon_theme.as_deref()))
-            .or_else(|| resolve_icon_path("start-here-kde", self.icon_theme.as_deref()))
-            .or_else(|| resolve_icon_path("applications-other", self.icon_theme.as_deref()));
+        let icon_path = self
+            .resolve_icon_cached("view-app-grid")
+            .or_else(|| self.resolve_icon_cached("view-app-grid-symbolic"))
+            .or_else(|| self.resolve_icon_cached("start-here-kde"))
+            .or_else(|| self.resolve_icon_cached("applications-other"));
 
         DockEntry {
             key: "util:launchpad".to_string(),
