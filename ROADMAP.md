@@ -1,6 +1,6 @@
 # Hoja de Ruta — NeonPear Dock
 
-Plan de desarrollo desde `v0.6.0` hacia `v1.1.0`, priorizando rendimiento nativo en Wayland y bajo consumo de recursos.
+Plan de desarrollo desde `v0.6.0` hacia `v1.3.0` y evolución multi-entorno, priorizando rendimiento nativo en Wayland y bajo consumo de recursos.
 
 ## Próximas funciones
 
@@ -35,6 +35,11 @@ Plan de desarrollo desde `v0.6.0` hacia `v1.1.0`, priorizando rendimiento nativo
 | **Íconos / Integración KDE** | Recarga en vivo de temas de íconos vía `inotify` y resolución mejorada de íconos temáticos para aplicaciones con identificadores o rutas no estándar (ej. Deezer) | Alta / Media | `v1.1` | ✅ Completado |
 | **Tipografía** | Configuración independiente de tamaño, peso real (`fc-list`), cursiva y subrayado para etiquetas (*tooltips*) y *stacks* (abanico/cuadrícula/lista), preservando carga `mmap` | Alta / Media | `v1.1` | ✅ Completado |
 | **Ventanas y Flujo** | Escala configurable de miniaturas de ventana (`100%`–`150%`) con captura proporcional en `KWin ScreenShot2` para conservar nitidez sin recortes | Media / Baja | `v1.1` | ✅ Completado |
+| **KDE / Integración** | Barras de progreso minimalistas sobre íconos vía `com.canonical.Unity.LauncherEntry` (descargas, copias en Dolphin, compilaciones) | Alta / Media | `v1.2` | ⏳ Pendiente |
+| **Interacción** | Acción configurable para el clic central sobre aplicaciones (nueva instancia, cerrar ventana activa, minimizar todas, etc.) | Media / Baja | `v1.2` | ⏳ Pendiente |
+| **KDE / Wayland** | Filtrado opcional de aplicaciones/ventanas por Actividad de KDE Plasma actual (complemento al filtro por escritorio virtual) | Media / Media | `v1.3` | ⏳ Pendiente |
+| **Wayland / Interoperabilidad** | Compatibilidad con compositores `wlroots`/Hyprland (`ext-foreign-toplevel-list-v1` / `wlr-foreign-toplevel`) e interfaz D-Bus propia (`io.github.vicl89.NeonPearDock`) para control por teclado | Media / Alta | *Sin asignar* | 🗓️ Futuro |
+| **Multi-entorno / Empaquetado** | Base compatible con GNOME y empaquetado nativo `.deb` para distros basadas en Debian/Ubuntu reutilizando `dock-core` y `dock-render` | Baja / Alta | *Sin asignar* | 🗓️ Futuro |
 
 ## Fuera de alcance (Descartado)
 
