@@ -51,6 +51,13 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.1.1" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Fixed a ~99% CPU spike during KWin window event bursts (such as opening Klassy settings) by caching resolved icon paths (including misses) in AppCatalog while still clearing the cache on live icon theme reloads.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-22">
       <description>
         <ul>

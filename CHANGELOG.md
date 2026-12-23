@@ -2,6 +2,10 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.1.1] - 2026-12-22
+### Corregido
+- **Pico de ~99 % de CPU ante ráfagas de eventos de KWin (p. ej. al abrir la configuración de Klassy)**: añadida una caché en memoria dentro de `AppCatalog` para rutas de íconos resueltas (incluyendo fallos `None`), evitando búsquedas repetitivas en disco (`statx`) en cada `sync_dock_state()` y limpiándola únicamente al recibir `IconThemeChanged`.
+
 ## [1.1.0] - 2026-12-22
 ### Añadido
 - **Tipografía independiente para etiquetas y *stacks***: controles dedicados en *Apariencia* para ajustar tamaño (`px`), peso real disponible en el sistema (detectado dinámicamente con `fc-list`), cursiva y subrayado por separado en *tooltips* y vistas de carpeta (abanico, cuadrícula y lista), manteniendo la carga de fuentes mediante `mmap`.

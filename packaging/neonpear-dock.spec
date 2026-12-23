@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        1.1.0
+Version:        1.1.1
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,9 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Tue Dec 22 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.1.1-1
+- Corregir pico de CPU (~99%) ante ráfagas de eventos de KWin añadiendo caché en memoria en AppCatalog (limpiada en recarga de tema de íconos)
+
 * Tue Dec 22 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.1.0-1
 - Tipografía configurable (tamaño, peso real vía fc-list, cursiva y subrayado) para tooltips y stacks
 - Escala configurable de miniaturas de ventana (100%-150%) con captura proporcional
