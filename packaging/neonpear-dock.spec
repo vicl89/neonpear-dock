@@ -1,5 +1,5 @@
 Name:           neonpear-dock
-Version:        1.3.0
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Dock Wayland moderno con efecto cristal para KDE Plasma
 License:        MIT
@@ -60,6 +60,11 @@ install -Dm644 packaging/io.github.vicl89.neonpear-dock.metainfo.xml %{buildroot
 %{_datadir}/metainfo/io.github.vicl89.neonpear-dock.metainfo.xml
 
 %changelog
+* Wed Dec 30 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.4.0-1
+- Separador compacto (50 % del ancho de ícono), vistas previas de ventanas +20 % con marco cristal unificado y corrección de lanzamiento en KDE Discover
+- Tema de cristal adaptativo al fondo de pantalla de KDE Plasma orientado a eventos con polaridad clara/oscura automática en los 9 idiomas
+- Vista previa multimedia MPRIS2 al pasar el cursor sobre reproductores de música con portada redondeada, metadatos, barra de progreso y controles de reproducción (0 % CPU en reposo)
+
 * Tue Dec 29 2026 FVidriales <fernando.vidriales.89@gmail.com> - 1.3.0-1
 - Filtrado opcional de aplicaciones y ventanas por Actividad actual de KDE Plasma vía org.kde.ActivityManager (D-Bus) y org_kde_plasma_window, con ajuste en los 9 idiomas
 

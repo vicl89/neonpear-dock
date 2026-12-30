@@ -2,6 +2,15 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.4.0] - 2026-12-30
+### Añadido
+- **Tema de cristal adaptativo al fondo de pantalla (Fase 2)**: nuevo modo de apariencia *Adaptativo* en `neonpear-dock-settings` (traducido a los 9 idiomas) que extrae de forma efímera y orientada a eventos el color dominante del fondo de pantalla actual de KDE Plasma y ajusta automáticamente la variante clara u oscura según la polaridad del tema global de KDE (0 % CPU en reposo).
+- **Vista previa multimedia MPRIS2 (Fase 3)**: tarjeta interactiva al pasar el cursor sobre reproductores de música anclados y activos (Deezer, Spotify, YouTube Music, etc.) vía D-Bus MPRIS2, con portada cuadrada de esquinas redondeadas sobre fondo cristal con *blur*, metadatos de pista, barra de progreso y controles de reproducción (0 % CPU en reposo), junto con su interruptor en `neonpear-dock-settings` en los 9 idiomas.
+
+### Mejorado
+- **Pulido visual y vistas previas de ventanas (Fase 1)**: ranura del separador reducida al 50 % del tamaño de ícono y vistas previas de ventanas un 20 % más grandes por defecto con marco cristal unificado que adopta la misma opacidad y *blur* configurados para el dock.
+- **Integración con KDE Discover (Fase 1)**: `NoDisplay=true` en `neonpear-dock-settings.desktop` y acción contextual `[Desktop Action settings]` en `neonpear-dock.desktop` para que Discover lance directamente `neonpear-dock`.
+
 ## [1.3.0] - 2026-12-29
 ### Añadido
 - **Filtrado opcional de ventanas por Actividad de KDE Plasma**: nuevo monitor orientado a eventos vía D-Bus (`org.kde.ActivityManager.Activities`, 0 % CPU en reposo) integrado con los eventos de actividad de `org_kde_plasma_window` en Wayland para filtrar aplicaciones y ventanas a la Actividad actual (complemento del filtro por escritorio virtual), con interruptor en `neonpear-dock-settings` traducido a los 9 idiomas.
