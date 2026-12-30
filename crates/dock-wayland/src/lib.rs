@@ -85,13 +85,128 @@ const MENU_LEAVE_GRACE_MS: u64 = 90;
 const DODGE_HIDE_DELAY_MS: u64 = 140;
 const SCROLL_CYCLE_COOLDOWN_MS: u64 = 180;
 
+/// Parche parcial recibido desde `com.canonical.Unity.LauncherEntry.Update`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LauncherEntryPatch {
+    pub count: Option<u64>,
+    pub count_visible: Option<bool>,
+    pub progress: Option<f64>,
+    pub progress_visible: Option<bool>,
+}
+
+impl LauncherEntryPatch {
+    pub fn is_empty(&self) -> bool {
+        self.count.is_none()
+            && self.count_visible.is_none()
+            && self.progress.is_none()
+            && self.progress_visible.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct LauncherEntryState {
+    count: u64,
+    count_visible: bool,
+    count_visible_explicit: bool,
+    progress: f32,
+    progress_visible: bool,
+    had_open_window: bool,
+}
+
+impl LauncherEntryState {
+    fn effective_count(&self) -> u64 {
+        if self.count_visible {
+            self.count
+        } else {
+            0
+        }
+    }
+
+    fn effective_progress(&self) -> Option<f32> {
+        self.progress_visible.then_some(self.progress)
+    }
+
+    fn is_prunable(&self) -> bool {
+        self.effective_count() == 0 && !self.progress_visible && self.progress == 0.0
+    }
+
+    /// Aplica un parche parcial sin destruir propiedades no incluidas.
+    /// Devuelve `true` si cambió algún valor visible (con deduplicación sub-píxel de progreso).
+    fn apply(&mut self, patch: LauncherEntryPatch) -> bool {
+        let prev_count = self.effective_count();
+        let prev_progress = self.effective_progress();
+
+        if let Some(c) = patch.count {
+            self.count = c;
+            if !self.count_visible_explicit {
+                self.count_visible = true;
+            }
+        }
+        if let Some(vis) = patch.count_visible {
+            self.count_visible = vis;
+            self.count_visible_explicit = true;
+        }
+        if let Some(vis) = patch.progress_visible {
+            self.progress_visible = vis;
+            if !vis {
+                self.progress = 0.0;
+            }
+        }
+        if let Some(raw) = patch.progress {
+            if raw.is_finite() && patch.progress_visible != Some(false) {
+                let clamped = raw.clamp(0.0, 1.0) as f32;
+                let meaningful = !self.progress_visible
+                    || prev_progress.is_none()
+                    || (clamped - self.progress).abs() >= 0.001_95
+                    || (clamped == 0.0 && self.progress != 0.0)
+                    || (clamped == 1.0 && self.progress != 1.0);
+                if meaningful {
+                    self.progress = clamped;
+                }
+            }
+        }
+
+        let next_count = self.effective_count();
+        let next_progress = self.effective_progress();
+        let count_changed = prev_count != next_count;
+        let progress_changed = match (prev_progress, next_progress) {
+            (None, None) => false,
+            (Some(_), None) | (None, Some(_)) => true,
+            (Some(a), Some(b)) => (a - b).abs() > f32::EPSILON,
+        };
+        count_changed || progress_changed
+    }
+
+    /// Protege contra barras de progreso huérfanas: si la app pasa de tener ventanas abiertas
+    /// a 0 ventanas, oculta `progress_visible` sin impedir que un trabajo en segundo plano lo reactive.
+    fn sync_window_presence(&mut self, is_open_now: bool) -> bool {
+        if is_open_now {
+            self.had_open_window = true;
+            false
+        } else if self.had_open_window {
+            self.had_open_window = false;
+            if self.progress_visible {
+                self.progress_visible = false;
+                self.progress = 0.0;
+                return true;
+            }
+            false
+        } else {
+            false
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum SystemEvent {
     SetDark(bool),
     TrashChanged(bool),
     MountedDrivesChanged(Vec<dock_core::MountedDrive>),
     PinFolders(Vec<String>),
-    BadgeUpdate { app_id: String, count: u64 },
+    LauncherEntryUpdate {
+        app_id: String,
+        patch: LauncherEntryPatch,
+    },
     ConfigReloaded(DockConfig),
     PinDesktopFiles(Vec<String>),
     SystemFontChanged,
@@ -292,7 +407,7 @@ struct DockApp {
     entries: Vec<DockEntry>,
     trash_full: bool,
     mounted_drives: Vec<dock_core::MountedDrive>,
-    badges: HashMap<String, u64>,
+    launcher_entries: HashMap<String, LauncherEntryState>,
 
     physics: DockPhysics,
     logical_width: u32,
@@ -453,19 +568,61 @@ impl DockApp {
         let min_changed = self.physics.set_minimized_states(&min_flags);
         let attn_flags = self.window_tracker.attention_flags_for(&self.entries);
         let attn_changed = self.physics.set_attention_states(&attn_flags, &self.config);
+        let open_app_ids = self.window_tracker.all_open_app_ids();
+        let mut orphaned_progress_cleared = false;
+        for (key, entry_state) in &mut self.launcher_entries {
+            let is_open_now = open_app_ids.contains(key)
+                || self.entries.iter().any(|entry| {
+                    matches!(
+                        &entry.kind,
+                        DockEntryKind::App(app)
+                            if app.matches_app_id(key)
+                                && self.window_tracker.has_any_window_for_app(app)
+                    )
+                });
+            if entry_state.sync_window_presence(is_open_now) {
+                orphaned_progress_cleared = true;
+            }
+        }
+        self.launcher_entries.retain(|_, st| !st.is_prunable());
+
         let badge_counts: Vec<u64> = self
             .entries
             .iter()
             .map(|entry| match &entry.kind {
                 DockEntryKind::App(app) => self
-                    .badges
+                    .launcher_entries
                     .iter()
-                    .find(|(k, _)| app.matches_app_id(k))
-                    .map_or(0, |(_, &c)| c),
-                DockEntryKind::Trash { .. } | DockEntryKind::Spacer { .. } | DockEntryKind::Launchpad | DockEntryKind::MountedDrive(_) | DockEntryKind::Folder { .. } => 0,
+                    .filter(|(k, _)| app.matches_app_id(k))
+                    .map(|(_, st)| st.effective_count())
+                    .find(|&c| c > 0)
+                    .unwrap_or(0),
+                DockEntryKind::Trash { .. }
+                | DockEntryKind::Spacer { .. }
+                | DockEntryKind::Launchpad
+                | DockEntryKind::MountedDrive(_)
+                | DockEntryKind::Folder { .. } => 0,
             })
             .collect();
         let badges_changed = self.physics.set_badge_counts(&badge_counts);
+
+        let progress_states: Vec<Option<f32>> = self
+            .entries
+            .iter()
+            .map(|entry| match &entry.kind {
+                DockEntryKind::App(app) => self
+                    .launcher_entries
+                    .iter()
+                    .filter(|(k, _)| app.matches_app_id(k))
+                    .find_map(|(_, st)| st.effective_progress()),
+                DockEntryKind::Trash { .. }
+                | DockEntryKind::Spacer { .. }
+                | DockEntryKind::Launchpad
+                | DockEntryKind::MountedDrive(_)
+                | DockEntryKind::Folder { .. } => None,
+            })
+            .collect();
+        let progress_changed = self.physics.set_progress_states(&progress_states);
         let hide_changed = self.evaluate_hide_state(DODGE_HIDE_DELAY_MS);
 
         let icon_px = self.max_icon_phys_px();
@@ -477,7 +634,16 @@ impl DockApp {
             return;
         }
 
-        if entries_changed || phys_changed || running_changed || min_changed || attn_changed || badges_changed || hide_changed {
+        if entries_changed
+            || phys_changed
+            || running_changed
+            || min_changed
+            || attn_changed
+            || badges_changed
+            || progress_changed
+            || orphaned_progress_cleared
+            || hide_changed
+        {
             self.request_redraw();
         }
     }
@@ -757,7 +923,7 @@ pub fn run_wayland_loop(
         entries: initial_entries,
         trash_full,
         mounted_drives: Vec::new(),
-        badges: HashMap::new(),
+        launcher_entries: HashMap::new(),
         physics,
         logical_width: canvas_w,
         logical_height: canvas_h,
@@ -848,13 +1014,16 @@ pub fn run_wayland_loop(
                             state.sync_dock_state();
                         }
                     }
-                    SystemEvent::BadgeUpdate { app_id, count } => {
+                    SystemEvent::LauncherEntryUpdate { app_id, patch } => {
                         let key = normalize_id(&app_id);
-                        let changed = if count == 0 {
-                            state.badges.remove(&key).is_some()
-                        } else {
-                            state.badges.insert(key, count) != Some(count)
-                        };
+                        if key.is_empty() || patch.is_empty() {
+                            return;
+                        }
+                        let entry = state.launcher_entries.entry(key.clone()).or_default();
+                        let changed = entry.apply(patch);
+                        if entry.is_prunable() {
+                            state.launcher_entries.remove(&key);
+                        }
                         if changed {
                             state.sync_dock_state();
                         }
@@ -960,4 +1129,138 @@ pub fn run_wayland_loop(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_entry_partial_updates_preserve_badges_and_progress() {
+        let mut st = LauncherEntryState::default();
+
+        // Badge numérico clásico sin count-visible explícito
+        assert!(st.apply(LauncherEntryPatch {
+            count: Some(5),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_count(), 5);
+        assert_eq!(st.effective_progress(), None);
+
+        // Parche solo de progreso no debe borrar el badge numérico
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.42),
+            progress_visible: Some(true),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_count(), 5);
+        assert_eq!(st.effective_progress(), Some(0.42));
+
+        // Actualización sucesiva solo de progress mantiene progress-visible activo
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.75),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_count(), 5);
+        assert_eq!(st.effective_progress(), Some(0.75));
+
+        // Ocultar barra de progreso preserva el badge
+        assert!(st.apply(LauncherEntryPatch {
+            progress_visible: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_count(), 5);
+        assert_eq!(st.effective_progress(), None);
+        assert!(!st.is_prunable());
+
+        // Limpiar badge deja la entrada lista para poda
+        assert!(st.apply(LauncherEntryPatch {
+            count_visible: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_count(), 0);
+        assert!(st.is_prunable());
+    }
+
+    #[test]
+    fn launcher_entry_deduplicates_subpixel_progress_without_drift() {
+        let mut st = LauncherEntryState::default();
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.100),
+            progress_visible: Some(true),
+            ..Default::default()
+        }));
+        // Incremento sub-píxel (< 0.002) se ignora sin disparar redibujo
+        assert!(!st.apply(LauncherEntryPatch {
+            progress: Some(0.101),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_progress(), Some(0.100));
+
+        // Al acumular >= 0.002 respecto al último valor confirmado, sí actualiza
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.102),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_progress(), Some(0.102));
+
+        // Los extremos exactos 0.0 y 1.0 siempre se confirman
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.999),
+            ..Default::default()
+        }));
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(1.0),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_progress(), Some(1.0));
+    }
+
+    #[test]
+    fn launcher_entry_clears_orphaned_progress_on_window_close_and_allows_background_resume() {
+        let mut st = LauncherEntryState::default();
+        st.apply(LauncherEntryPatch {
+            count: Some(2),
+            progress: Some(0.55),
+            progress_visible: Some(true),
+            ..Default::default()
+        });
+
+        // Mientras la app tiene ventanas abiertas, se registra presencia y la barra sigue visible
+        assert!(!st.sync_window_presence(true));
+        assert_eq!(st.effective_progress(), Some(0.55));
+
+        // Al cerrar todas las ventanas (>0 -> 0), se limpia progress_visible pero se preserva el badge
+        assert!(st.sync_window_presence(false));
+        assert_eq!(st.effective_progress(), None);
+        assert_eq!(st.effective_count(), 2);
+
+        // Si un trabajo en segundo plano vuelve a emitir progress-visible: true sin ventanas, reaparece
+        assert!(st.apply(LauncherEntryPatch {
+            progress: Some(0.80),
+            progress_visible: Some(true),
+            ..Default::default()
+        }));
+        assert!(!st.sync_window_presence(false));
+        assert_eq!(st.effective_progress(), Some(0.80));
+    }
+
+    #[test]
+    fn launcher_entry_preserves_two_step_progress_initialization() {
+        let mut st = LauncherEntryState::default();
+        // Paso 1: llega progress sin progress-visible (no se muestra ni se poda)
+        assert!(!st.apply(LauncherEntryPatch {
+            progress: Some(0.35),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_progress(), None);
+        assert!(!st.is_prunable());
+
+        // Paso 2: llega progress-visible: true y muestra el valor pre-cargado
+        assert!(st.apply(LauncherEntryPatch {
+            progress_visible: Some(true),
+            ..Default::default()
+        }));
+        assert_eq!(st.effective_progress(), Some(0.35));
+    }
 }

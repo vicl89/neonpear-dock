@@ -240,3 +240,105 @@ fn auto_hide_progress_transitions_and_recovers() {
         physics.hide_progress()
     );
 }
+
+#[test]
+fn progress_bar_converges_without_idle_wakeups_and_sanitizes_inputs() {
+    let cfg = DockConfig {
+        show_badges: false, // Independiente de show_badges
+        ..Default::default()
+    };
+    let entries = sample_entries(3);
+    let mut physics = DockPhysics::new(&entries, &cfg);
+
+    // NaN se ignora sin corromper estado; fuera de rango se acota a [0.0, 1.0]
+    assert!(!physics.set_progress_states(&[Some(f32::NAN), None, None]));
+    assert!(physics.set_progress_states(&[Some(1.5), Some(-0.2), None]));
+
+    let mut settled = false;
+    for _ in 0..200 {
+        if !physics.step(0.016, &cfg) {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "la animación de entrada debe converger (0 wakeups en reposo)");
+
+    let frame = physics.compute_frame(&cfg);
+    assert_eq!(frame.progress_bars.len(), 2);
+    assert!((frame.progress_bars[0].progress - 1.0).abs() < 1e-4);
+    assert!((frame.progress_bars[1].progress - 0.0).abs() < 1e-4);
+    assert!((frame.progress_bars[0].opacity - 1.0).abs() < 1e-4);
+
+    // Cambio de valor converge y vuelve a devolver false
+    assert!(physics.set_progress_states(&[Some(0.4), None, None]));
+    let mut settled_after_update = false;
+    for _ in 0..200 {
+        if !physics.step(0.016, &cfg) {
+            settled_after_update = true;
+            break;
+        }
+    }
+    assert!(settled_after_update, "el cambio y fade-out deben converger sin wakeups");
+    let after = physics.compute_frame(&cfg);
+    assert_eq!(after.progress_bars.len(), 1);
+    assert!((after.progress_bars[0].progress - 0.4).abs() < 0.005);
+}
+
+#[test]
+fn progress_bar_geometry_sits_at_icon_base_and_coexists_with_badges_in_all_positions() {
+    let entries = sample_entries(4);
+    let target = 1;
+
+    for pos in [
+        DockPosition::Bottom,
+        DockPosition::Top,
+        DockPosition::Left,
+        DockPosition::Right,
+    ] {
+        let cfg = DockConfig {
+            position: pos,
+            show_badges: true,
+            ..Default::default()
+        };
+        let mut physics = DockPhysics::new(&entries, &cfg);
+        assert!(physics.set_badge_counts(&[0, 12, 0, 0]));
+        assert!(physics.set_progress_states(&[None, Some(0.6), None, None]));
+
+        for _ in 0..120 {
+            if !physics.step(0.016, &cfg) {
+                break;
+            }
+        }
+
+        let frame = physics.compute_frame(&cfg);
+        assert_eq!(frame.badges.len(), 1, "el badge debe coexistir en {pos:?}");
+        assert_eq!(frame.progress_bars.len(), 1, "la barra debe renderizarse en {pos:?}");
+
+        let icon = &frame.icons[target];
+        let bar = &frame.progress_bars[0];
+        let badge = &frame.badges[0];
+
+        assert!(
+            bar.x >= icon.x && bar.x + bar.width <= icon.x + icon.size,
+            "en {pos:?} la barra ({}, w={}) debe caber horizontalmente en el ícono ({}, s={})",
+            bar.x,
+            bar.width,
+            icon.x,
+            icon.size
+        );
+        assert!(
+            bar.y >= icon.y + icon.size * 0.5 && bar.y + bar.height <= icon.y + icon.size,
+            "en {pos:?} la barra ({}, h={}) debe ubicarse en la base del ícono ({}, s={})",
+            bar.y,
+            bar.height,
+            icon.y,
+            icon.size
+        );
+        assert!(
+            badge.y < bar.y,
+            "en {pos:?} el badge superior (y={}) no debe solaparse con la barra inferior (y={})",
+            badge.y,
+            bar.y
+        );
+    }
+}

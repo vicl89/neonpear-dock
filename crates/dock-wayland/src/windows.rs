@@ -421,6 +421,23 @@ impl WindowTracker {
             .collect()
     }
 
+    /// Devuelve los `app_id` normalizados de todas las ventanas abiertas (en cualquier escritorio).
+    pub fn all_open_app_ids(&self) -> HashSet<String> {
+        self.windows
+            .values()
+            .filter(|w| !w.skip_taskbar() && !w.app_id.trim().is_empty())
+            .map(|w| normalize_id(&w.app_id))
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// Indica si existe al menos una ventana abierta (en cualquier escritorio) que coincida con `app`.
+    pub fn has_any_window_for_app(&self, app: &DesktopApp) -> bool {
+        self.windows
+            .values()
+            .any(|w| !w.skip_taskbar() && !w.app_id.trim().is_empty() && app.matches_app_id(&w.app_id))
+    }
+
 
     /// Informa a KWin la posición exacta de cada ícono en el dock para que el efecto Genie
     /// minimice las ventanas hacia su ícono incluso desde el botón de la barra de título.

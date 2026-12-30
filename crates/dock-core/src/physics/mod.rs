@@ -2,7 +2,9 @@ mod layout;
 mod menu;
 mod types;
 
-pub use types::{BadgeSlot, DividerSlot, DotSlot, FrameLayout, IconSlot, PillRect, TooltipSlot};
+pub use types::{
+    BadgeSlot, DividerSlot, DotSlot, FrameLayout, IconSlot, PillRect, ProgressSlot, TooltipSlot,
+};
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -53,6 +55,10 @@ struct ItemPhysics {
     dot_opacity: f32,
     badge_count: u64,
     badge_opacity: f32,
+    progress_target: f32,
+    progress_visible: bool,
+    progress_current: f32,
+    progress_opacity: f32,
     presence: f32,
     slide_offset: f32,
     bounce: BounceState,
@@ -108,6 +114,10 @@ impl DockPhysics {
                 dot_opacity: 0.0,
                 badge_count: 0,
                 badge_opacity: 0.0,
+                progress_target: 0.0,
+                progress_visible: false,
+                progress_current: 0.0,
+                progress_opacity: 0.0,
                 presence: 1.0,
                 slide_offset: 0.0,
                 bounce: BounceState::default(),
@@ -286,6 +296,10 @@ impl DockPhysics {
                     dot_opacity: 0.0,
                     badge_count: 0,
                     badge_opacity: 0.0,
+                    progress_target: 0.0,
+                    progress_visible: false,
+                    progress_current: 0.0,
+                    progress_opacity: 0.0,
                     presence: 0.0,
                     slide_offset: 0.0,
                     bounce: BounceState::default(),
@@ -415,6 +429,42 @@ impl DockPhysics {
             if item.badge_count != count {
                 item.badge_count = count;
                 changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Actualiza la barra de progreso de cada entrada (`Some(0.0..=1.0)` si visible, `None` si oculta).
+    pub fn set_progress_states(&mut self, states: &[Option<f32>]) -> bool {
+        let mut changed = false;
+        for (item, &state) in self.items.iter_mut().zip(states.iter()) {
+            match state {
+                Some(raw) if raw.is_finite() => {
+                    let clamped = raw.clamp(0.0, 1.0);
+                    if !item.progress_visible {
+                        if item.progress_opacity <= 0.005 {
+                            item.progress_current = clamped;
+                        }
+                        item.progress_visible = true;
+                        item.progress_target = clamped;
+                        changed = true;
+                    } else if (item.progress_target - clamped).abs() > 0.001
+                        || (clamped == 0.0 && item.progress_target != 0.0)
+                        || (clamped == 1.0 && item.progress_target != 1.0)
+                    {
+                        item.progress_target = clamped;
+                        changed = true;
+                    }
+                }
+                Some(_) => {
+                    // Ignora valores no finitos (NaN / Inf) sin corromper la física.
+                }
+                None => {
+                    if item.progress_visible {
+                        item.progress_visible = false;
+                        changed = true;
+                    }
+                }
             }
         }
         changed
@@ -630,7 +680,8 @@ impl DockPhysics {
             self.current_pill_width = target_pill_w;
         }
 
-        // 3. Opacidad suave de los puntos indicadores y badges
+        // 3. Opacidad suave de los puntos indicadores, badges y barras de progreso
+        let prog_factor = (1.0 - (-16.0 * dt_secs).exp()).clamp(0.0, 1.0);
         for item in &mut self.items {
             let target_alpha = if config.show_indicators && item.running {
                 1.0
@@ -656,6 +707,23 @@ impl DockPhysics {
                 animating = true;
             } else {
                 item.badge_opacity = target_badge;
+            }
+
+            let target_prog_alpha = if item.progress_visible { 1.0 } else { 0.0 };
+            let pa_diff = target_prog_alpha - item.progress_opacity;
+            if pa_diff.abs() > 0.005 {
+                item.progress_opacity += pa_diff * dot_factor;
+                animating = true;
+            } else {
+                item.progress_opacity = target_prog_alpha;
+            }
+
+            let p_diff = item.progress_target - item.progress_current;
+            if item.progress_opacity > 0.005 && p_diff.abs() > 0.002 {
+                item.progress_current += p_diff * prog_factor;
+                animating = true;
+            } else {
+                item.progress_current = item.progress_target;
             }
 
             let target_icon_alpha = if config.dim_minimized && item.running && item.minimized {

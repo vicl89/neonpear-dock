@@ -43,6 +43,19 @@ pub struct BadgeSlot {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct ProgressSlot {
+    /// Rectángulo lógico `(x, y, width, height)` de la pista en la base del ícono.
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Progreso interpolado en `[0.0, 1.0]`.
+    pub progress: f32,
+    /// Opacidad suave `[0.0, 1.0]` para entrada/salida y presencia del ícono.
+    pub opacity: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct DividerSlot {
     pub x: f32,
     pub y: f32,
@@ -69,6 +82,7 @@ pub struct FrameLayout {
     pub icons: Vec<IconSlot>,
     pub dots: Vec<DotSlot>,
     pub badges: Vec<BadgeSlot>,
+    pub progress_bars: Vec<ProgressSlot>,
     pub dividers: Vec<DividerSlot>,
     pub tooltip: Option<TooltipSlot>,
     pub menu: Option<MenuLayout>,

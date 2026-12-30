@@ -4,6 +4,7 @@ mod badges;
 mod dots;
 mod menu;
 mod preview;
+mod progress;
 mod tooltip;
 pub mod stack;
 
@@ -93,6 +94,7 @@ pub struct DockRenderer {
     stack_pipeline: stack::FanStackPipeline,
     fan_stack_opacity: f32,
     badge_pipeline: badges::BadgePipeline,
+    progress_pipeline: progress::ProgressPipeline,
     texture_cache: HashMap<String, CachedIconTexture>,
     cached_icon_px: u32,
     active_icon_keys: Vec<String>,
@@ -591,6 +593,7 @@ impl DockRenderer {
         let preview_pipeline = preview::PreviewPipeline::new(&device, format);
         let stack_pipeline = stack::FanStackPipeline::new(&device, format);
         let badge_pipeline = badges::BadgePipeline::new(&device, format);
+        let progress_pipeline = progress::ProgressPipeline::new(&device, format);
 
         Ok(Self {
             surface,
@@ -618,6 +621,7 @@ impl DockRenderer {
             stack_pipeline,
             fan_stack_opacity: 0.0,
             badge_pipeline,
+            progress_pipeline,
             texture_cache: HashMap::new(),
             cached_icon_px: 0,
             active_icon_keys: Vec::new(),
@@ -1012,6 +1016,13 @@ impl DockRenderer {
         &mut self.font_system,
             &mut self.swash_cache,
     );
+        let progress_count = self.progress_pipeline.prepare(
+            &self.queue,
+            res,
+            is_dark,
+            s,
+            &layout.progress_bars,
+        );
 
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
@@ -1067,6 +1078,9 @@ impl DockRenderer {
 
             // 3. Puntos indicadores de aplicaciones abiertas
             self.dot_pipeline.draw(&mut pass, dot_count);
+
+            // 3.25 Barras de progreso sobre íconos
+            self.progress_pipeline.draw(&mut pass, progress_count);
 
             // 3.5 Badges de notificaciones
             self.badge_pipeline.draw(&mut pass, badge_count);

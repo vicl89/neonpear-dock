@@ -195,6 +195,7 @@ impl DockPhysics {
             let mut icons = Vec::with_capacity(n);
             let mut dots = Vec::with_capacity(n);
             let mut badges = Vec::new();
+            let mut progress_bars = Vec::new();
             let mut dividers = Vec::new();
 
             for (i, item) in self.items.iter().enumerate() {
@@ -235,6 +236,17 @@ impl DockPhysics {
                         count: item.badge_count,
                         opacity: item.badge_opacity * vis_alpha,
                     });
+                }
+
+                let prog_opacity = item.progress_opacity * vis_alpha;
+                if prog_opacity > 0.005 && size >= 8.0 {
+                    progress_bars.push(progress_slot_for_icon(
+                        icon_x,
+                        draw_y,
+                        size,
+                        item.progress_current,
+                        prog_opacity,
+                    ));
                 }
 
                 cursor_y += size;
@@ -285,6 +297,7 @@ impl DockPhysics {
                 icons,
                 dots,
                 badges,
+                progress_bars,
                 dividers,
                 tooltip,
                 menu,
@@ -321,6 +334,7 @@ impl DockPhysics {
         let mut icons = Vec::with_capacity(n);
         let mut dots = Vec::with_capacity(n);
         let mut badges = Vec::new();
+        let mut progress_bars = Vec::new();
         let mut dividers = Vec::new();
 
         for (i, item) in self.items.iter().enumerate() {
@@ -353,7 +367,6 @@ impl DockPhysics {
             }
 
             if item.badge_opacity * vis_alpha > 0.005 && item.badge_count > 0 {
-                let icon_y = if is_top { baseline_y + bounce_y } else { baseline_y - size - bounce_y };
                 let badge_scale = (size / config.icon_size.max(1.0)).clamp(0.75, 2.0);
                 badges.push(BadgeSlot {
                     x: draw_x + size * 0.84,
@@ -362,6 +375,17 @@ impl DockPhysics {
                     count: item.badge_count,
                     opacity: item.badge_opacity * vis_alpha,
                 });
+            }
+
+            let prog_opacity = item.progress_opacity * vis_alpha;
+            if prog_opacity > 0.005 && size >= 8.0 {
+                progress_bars.push(progress_slot_for_icon(
+                    draw_x,
+                    icon_y,
+                    size,
+                    item.progress_current,
+                    prog_opacity,
+                ));
             }
 
             cursor_x += size;
@@ -412,6 +436,7 @@ impl DockPhysics {
             icons,
             dots,
             badges,
+            progress_bars,
             dividers,
             tooltip,
             menu,
@@ -548,4 +573,24 @@ pub(super) fn resting_pill_width(items: &[ItemPhysics], config: &DockConfig) -> 
         total += gap_between(items[i].section, items[i + 1].section, config);
     }
     total + config.pill_padding_x * 2.0
+}
+
+fn progress_slot_for_icon(
+    icon_x: f32,
+    icon_y: f32,
+    size: f32,
+    progress: f32,
+    opacity: f32,
+) -> ProgressSlot {
+    let width = (size * 0.74).clamp(6.0, size);
+    let height = (size * 0.095).clamp(3.5, 5.5).min(size * 0.4);
+    let bottom_inset = (size * 0.04).max(1.5).min((size - height).max(0.0));
+    ProgressSlot {
+        x: icon_x + (size - width) * 0.5,
+        y: icon_y + size - height - bottom_inset,
+        width,
+        height,
+        progress: progress.clamp(0.0, 1.0),
+        opacity: opacity.clamp(0.0, 1.0),
+    }
 }
