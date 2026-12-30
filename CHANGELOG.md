@@ -2,6 +2,10 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.3.0] - 2026-12-29
+### Añadido
+- **Filtrado opcional de ventanas por Actividad de KDE Plasma**: nuevo monitor orientado a eventos vía D-Bus (`org.kde.ActivityManager.Activities`, 0 % CPU en reposo) integrado con los eventos de actividad de `org_kde_plasma_window` en Wayland para filtrar aplicaciones y ventanas a la Actividad actual (complemento del filtro por escritorio virtual), con interruptor en `neonpear-dock-settings` traducido a los 9 idiomas.
+
 ## [1.2.0] - 2026-12-29
 ### Añadido
 - **Barras de progreso sobre íconos (`com.canonical.Unity.LauncherEntry`)**: renderizado minimalista acelerado por GPU (`progress.wgsl`) sobre el ícono de aplicaciones que reportan progreso por D-Bus (descargas, copias de archivos en Dolphin, compilaciones, etc.), con animación suave y adaptación al tema claro u oscuro.
