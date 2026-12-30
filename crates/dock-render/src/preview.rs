@@ -294,7 +294,7 @@ impl PreviewPipeline {
     }
 }
 
-fn blend_premul(dst: &mut [u8], r: u8, g: u8, b: u8, a: u8) {
+pub(crate) fn blend_premul(dst: &mut [u8], r: u8, g: u8, b: u8, a: u8) {
     if a == 0 {
         return;
     }
@@ -309,7 +309,7 @@ fn blend_premul(dst: &mut [u8], r: u8, g: u8, b: u8, a: u8) {
     dst[3] = (a as f32 + dst[3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
 }
 
-fn blend_premul_pixel(dst: &mut [u8], sr: f32, sg: f32, sb: f32, sa: f32) {
+pub(crate) fn blend_premul_pixel(dst: &mut [u8], sr: f32, sg: f32, sb: f32, sa: f32) {
     if sa <= 0.0 {
         return;
     }
@@ -320,7 +320,7 @@ fn blend_premul_pixel(dst: &mut [u8], sr: f32, sg: f32, sb: f32, sa: f32) {
     dst[3] = (sa + dst[3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
 }
 
-fn fill_rounded_rect(
+pub(crate) fn fill_rounded_rect(
     buf: &mut [u8],
     w: u32,
     h: u32,
@@ -438,7 +438,7 @@ fn blit_thumbnail_rounded(
     }
 }
 
-fn fill_circle(buf: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, r: f32, color: [u8; 4]) {
+pub(crate) fn fill_circle(buf: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, r: f32, color: [u8; 4]) {
     let x0 = (cx - r - 1.0).floor().max(0.0) as u32;
     let y0 = (cy - r - 1.0).floor().max(0.0) as u32;
     let x1 = (cx + r + 1.0).ceil().min(w as f32) as u32;
@@ -458,7 +458,7 @@ fn fill_circle(buf: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, r: f32, color: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_text(
+pub(crate) fn draw_text(
     buf: &mut [u8],
     w: u32,
     h: u32,
@@ -494,18 +494,18 @@ fn draw_text(
 }
 
 #[derive(Debug, Clone, Copy)]
-struct PreviewPalette {
-    bg: [u8; 4],
-    border: [u8; 4],
-    card_bg: [u8; 4],
-    card_hover: [u8; 4],
-    thumb_bg: [u8; 4],
-    card_border: [u8; 4],
-    card_active_border: [u8; 4],
-    close_bg_idle: [u8; 4],
-    close_bg_hover: [u8; 4],
-    fg: Color,
-    sub_fg: Color,
+pub(crate) struct PreviewPalette {
+    pub(crate) bg: [u8; 4],
+    pub(crate) border: [u8; 4],
+    pub(crate) card_bg: [u8; 4],
+    pub(crate) card_hover: [u8; 4],
+    pub(crate) thumb_bg: [u8; 4],
+    pub(crate) card_border: [u8; 4],
+    pub(crate) card_active_border: [u8; 4],
+    pub(crate) close_bg_idle: [u8; 4],
+    pub(crate) close_bg_hover: [u8; 4],
+    pub(crate) fg: Color,
+    pub(crate) sub_fg: Color,
 }
 
 impl PreviewPalette {
@@ -513,7 +513,7 @@ impl PreviewPalette {
         (v.clamp(0.0, 1.0) * 255.0).round() as u8
     }
 
-    fn from_glass(glass: crate::GlassStyle) -> Self {
+    pub(crate) fn from_glass(glass: crate::GlassStyle) -> Self {
         let is_dark = glass.is_dark.clamp(0.0, 1.0);
         let auto_r = 0.95 + (0.10 - 0.95) * is_dark;
         let auto_g = 0.97 + (0.11 - 0.97) * is_dark;

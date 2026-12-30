@@ -464,6 +464,12 @@ impl SettingsApp {
                         }
                     });
                 });
+                if ui
+                    .checkbox(&mut self.config.show_media_previews, t.show_media_previews)
+                    .changed()
+                {
+                    self.dirty = true;
+                }
             });
 
             form_card(&mut cols[1], t.sec_dock_sections, |ui| {

@@ -2,6 +2,7 @@ use smithay_client_toolkit::data_device_manager::{
     data_device::DataDevice,
     DataDeviceManagerState,
 };
+mod media_art;
 mod stack_thumbs;
 mod wallpaper_worker;
 pub use wallpaper_worker::sample_wallpaper_file_seed;
@@ -228,6 +229,19 @@ pub enum SystemEvent {
         slot_idx: usize,
         decoded: dock_render::icons::DecodedIcon,
     },
+    MprisPlayerUpdated(dock_core::media::MprisPlayerState),
+    MprisPlayerRemoved(String),
+    MprisPositionSynced {
+        bus_name: String,
+        position_us: i64,
+        captured_at: Instant,
+    },
+    MediaArtReady {
+        generation: u64,
+        bus_name: String,
+        art_url: String,
+        artwork: Option<dock_core::media::MediaArtwork>,
+    },
 }
 
 enum DragTarget {
@@ -352,6 +366,24 @@ struct EdgeTrigger {
 
 const PREVIEW_OPEN_DELAY_MS: u64 = 350;
 const PREVIEW_CLOSE_GRACE_MS: u64 = 220;
+const MEDIA_PROGRESS_TICK_MS: u64 = 250;
+
+struct MediaPreviewState {
+    entry_idx: usize,
+    entry_key: String,
+    app_name: String,
+    bus_name: String,
+    player: dock_core::media::MprisPlayerState,
+    artwork_url: Option<String>,
+    artwork_generation: u64,
+    artwork: Option<dock_core::media::MediaArtwork>,
+    layout: Option<dock_core::media::MediaPreviewLayout>,
+    hovered: Option<dock_core::media::MediaPreviewHit>,
+    last_rendered_elapsed_sec: Option<i64>,
+    last_rendered_remaining_sec: Option<i64>,
+    last_rendered_bar_px: Option<u32>,
+    dirty: bool,
+}
 
 struct WindowPreviewState {
     entry_idx: usize,
@@ -387,9 +419,13 @@ struct DockApp {
     shm: Shm,
     fan_stack: Option<FanStackState>,
     window_preview: Option<WindowPreviewState>,
+    media_preview: Option<MediaPreviewState>,
+    mpris_players: HashMap<String, dock_core::media::MprisPlayerState>,
+    mpris_cmd_tx: std::sync::mpsc::Sender<dock_core::media::MprisCommand>,
     preview_hover_idx: Option<usize>,
     preview_open_deadline: Option<Instant>,
     preview_close_deadline: Option<Instant>,
+    media_progress_deadline: Option<Instant>,
     peeked_uuid: Option<String>,
     data_device_manager: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
@@ -795,6 +831,7 @@ impl Dispatch<OrgKdePlasmaVirtualDesktop, ()> for DockApp {
     ) {
         if state.window_tracker.handle_vd_event(proxy, event) {
             state.window_preview = None;
+            state.clear_media_preview();
             state.set_window_peek(None);
             state.sync_dock_state();
         }
@@ -854,6 +891,7 @@ pub fn run_wayland_loop(
     trash_full: bool,
     event_tx: calloop::channel::Sender<SystemEvent>,
     event_rx: Channel<SystemEvent>,
+    mpris_cmd_tx: std::sync::mpsc::Sender<dock_core::media::MprisCommand>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<DockApp>(&conn)?;
@@ -957,9 +995,13 @@ pub fn run_wayland_loop(
         shm,
         fan_stack: None,
         window_preview: None,
+        media_preview: None,
+        mpris_players: HashMap::new(),
+        mpris_cmd_tx,
         preview_hover_idx: None,
         preview_open_deadline: None,
         preview_close_deadline: None,
+        media_progress_deadline: None,
         peeked_uuid: None,
         data_device_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
@@ -1055,6 +1097,36 @@ pub fn run_wayland_loop(
                             }
                         }
                     }
+                    SystemEvent::MprisPlayerUpdated(player) => {
+                        state.handle_mpris_update(player);
+                    }
+                    SystemEvent::MprisPlayerRemoved(bus_name) => {
+                        state.handle_mpris_removed(&bus_name);
+                    }
+                    SystemEvent::MprisPositionSynced {
+                        bus_name,
+                        position_us,
+                        captured_at,
+                    } => {
+                        state.handle_mpris_position_synced(&bus_name, position_us, captured_at);
+                    }
+                    SystemEvent::MediaArtReady {
+                        generation,
+                        bus_name,
+                        art_url,
+                        artwork,
+                    } => {
+                        if let Some(ref mut mp) = state.media_preview {
+                            if mp.artwork_generation == generation
+                                && mp.bus_name == bus_name
+                                && mp.artwork_url.as_deref() == Some(art_url.as_str())
+                            {
+                                mp.artwork = artwork;
+                                mp.dirty = true;
+                                state.request_redraw();
+                            }
+                        }
+                    }
                     SystemEvent::SetDark(is_dark) => {
                         tracing::info!(is_dark, "Cambio de esquema de color detectado");
                         state.theme.set_dark(is_dark);
@@ -1072,6 +1144,7 @@ pub fn run_wayland_loop(
                         }
                         if state.window_tracker.set_current_activity(activity_id) {
                             state.window_preview = None;
+                            state.clear_media_preview();
                             state.set_window_peek(None);
                             state.sync_dock_state();
                         }
@@ -1164,6 +1237,11 @@ pub fn run_wayland_loop(
                         }
                         if let Some(ref mut wp) = state.window_preview {
                             wp.dirty = true;
+                        }
+                        if !state.config.show_media_previews {
+                            state.clear_media_preview();
+                        } else if let Some(ref mut mp) = state.media_preview {
+                            mp.dirty = true;
                         }
                         if let Some(renderer) = state.renderer.as_mut() {
                             renderer.set_text_styles(state.config.tooltip_text, state.config.stack_text);

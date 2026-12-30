@@ -670,6 +670,26 @@ impl WindowTracker {
             .collect()
     }
 
+    /// Devuelve `(pids, titles)` de todas las ventanas abiertas pertenecientes a `app`
+    /// para respaldar el emparejamiento MPRIS2 (incluyendo navegadores y PWAs).
+    pub fn window_pids_and_titles_for_app(&self, app: &DesktopApp) -> (Vec<u32>, Vec<String>) {
+        let mut pids = Vec::new();
+        let mut titles = Vec::new();
+        for w in self.windows.values() {
+            if !w.skip_taskbar() && !w.app_id.trim().is_empty() && app.matches_app_id(&w.app_id) {
+                if let Some(pid) = w.pid {
+                    if !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+                if !w.title.trim().is_empty() {
+                    titles.push(w.title.clone());
+                }
+            }
+        }
+        (pids, titles)
+    }
+
     /// Activa (y desminimiza si hace falta) una ventana específica por su `order`.
     pub fn activate_window_by_order(&self, order: u64) {
         if let Some(win) = self.windows.values().find(|w| w.order == order) {

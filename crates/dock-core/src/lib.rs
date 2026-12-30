@@ -2,6 +2,7 @@ pub mod i18n;
 pub mod i18n_settings;
 pub use i18n::Language;
 pub mod desktop;
+pub mod media;
 pub mod menu;
 pub mod physics;
 pub mod preview;
@@ -140,6 +141,10 @@ fn default_window_preview_scale() -> f32 {
     preview::PREVIEW_SCALE_DEFAULT
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
@@ -155,6 +160,8 @@ pub struct DockConfig {
     pub dim_minimized: bool,
     pub show_tooltips: bool,
     pub show_window_previews: bool,
+    #[serde(default = "default_true")]
+    pub show_media_previews: bool,
     pub aero_peek: bool,
     #[serde(default = "default_window_preview_scale")]
     pub window_preview_scale: f32,
@@ -209,6 +216,7 @@ impl Default for DockConfig {
             dim_minimized: true,
             show_tooltips: true,
             show_window_previews: true,
+            show_media_previews: true,
             aero_peek: true,
             window_preview_scale: preview::PREVIEW_SCALE_DEFAULT,
             hide_mode: HideMode::DodgeWindows,
@@ -763,5 +771,27 @@ current_desktop_only = true
         }
         assert!(!tr.is_animating());
         assert_eq!(tr.current, [0.2, 0.3, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn show_media_previews_defaults_to_true_and_roundtrips() {
+        let legacy_v1 = "config_version = 1\nshow_window_previews = true\n";
+        let (parsed_legacy, migrated) =
+            DockConfig::from_toml_str_with_status(legacy_v1).expect("parseo válido");
+        assert!(!migrated);
+        assert!(parsed_legacy.show_media_previews);
+
+        for enabled in [false, true] {
+            let cfg = DockConfig {
+                show_media_previews: enabled,
+                ..Default::default()
+            };
+            let serialized = toml::to_string_pretty(&cfg).expect("serialización válida");
+            assert!(serialized.contains(&format!("show_media_previews = {enabled}")));
+            let (parsed, migrated) =
+                DockConfig::from_toml_str_with_status(&serialized).expect("parseo válido");
+            assert!(!migrated);
+            assert_eq!(parsed.show_media_previews, enabled);
+        }
     }
 }

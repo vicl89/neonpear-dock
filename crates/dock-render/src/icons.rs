@@ -118,6 +118,61 @@ pub fn load_wallpaper_sample_rgba(path: &Path, max_dim: u32) -> Option<(Vec<u8>,
     (w > 0 && h > 0).then(|| (sampled.into_raw(), w, h))
 }
 
+/// Decodifica una portada multimedia MPRIS2 desde memoria con límites estrictos de RAM
+/// (`<= 2048×2048`, `<= 16 MiB`), recorta a cuadrado centrado y escala a `<= 256×256` RGBA premultiplicado.
+pub fn decode_media_art_bytes(
+    bytes: &[u8],
+    target_px: u32,
+) -> Option<dock_core::media::MediaArtwork> {
+    let target = target_px.clamp(64, 256);
+    let cursor = std::io::Cursor::new(bytes);
+    let mut reader = image::ImageReader::new(cursor).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+
+    let img = reader.decode().ok()?;
+    let (iw, ih) = (img.width(), img.height());
+    if iw == 0 || ih == 0 {
+        return None;
+    }
+
+    let side = iw.min(ih);
+    let ox = (iw - side) / 2;
+    let oy = (ih - side) / 2;
+    let cropped = img.crop_imm(ox, oy, side, side);
+    drop(img);
+
+    let out_side = target.min(side).max(1);
+    let filter = if side > out_side.saturating_mul(2) {
+        FilterType::Triangle
+    } else {
+        FilterType::Lanczos3
+    };
+    let resized = cropped.resize_exact(out_side, out_side, filter).to_rgba8();
+    drop(cropped);
+
+    let w = resized.width();
+    let h = resized.height();
+    let mut rgba_premul = resized.into_raw();
+    for px in rgba_premul.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a < 255 {
+            px[0] = ((u32::from(px[0]) * a + 127) / 255) as u8;
+            px[1] = ((u32::from(px[1]) * a + 127) / 255) as u8;
+            px[2] = ((u32::from(px[2]) * a + 127) / 255) as u8;
+        }
+    }
+
+    Some(dock_core::media::MediaArtwork {
+        width: w,
+        height: h,
+        rgba_premul,
+    })
+}
+
 /// Genera un icono cuadrado redondeado genérico en memoria si falta el archivo.
 fn generate_fallback_icon(size: u32) -> DecodedIcon {
     let mut data = vec![0u8; (size * size * 4) as usize];

@@ -60,6 +60,7 @@ impl DockApp {
         self.fan_stack = None;
             stack_thumbs::cancel_pending();
         self.window_preview = None;
+        self.clear_media_preview();
         self.preview_hover_idx = None;
         self.preview_open_deadline = None;
         self.preview_close_deadline = None;
@@ -451,51 +452,57 @@ impl DockApp {
             }
         }
 
-        // Cuando hay vista previa de ventanas abierta, añadimos su caja y puente a la píldora
-        if let Some(ref wp) = self.window_preview {
-            if let Some(ref pl) = wp.layout {
-                let [bx, by, bw, bh] = pl.box_rect;
-                let (px0, px1, py0, py1) = match self.config.position {
-                    dock_core::DockPosition::Left => (
-                        (layout.pill.x + layout.pill.width - 4.0)
-                            .min(bx - 4.0)
-                            .floor()
-                            .clamp(0.0, cw as f32) as i32,
-                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
-                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
-                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
-                    ),
-                    dock_core::DockPosition::Right => (
-                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
-                        (layout.pill.x + 4.0)
-                            .max(bx + bw + 4.0)
-                            .ceil()
-                            .clamp(0.0, cw as f32) as i32,
-                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
-                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
-                    ),
-                    dock_core::DockPosition::Top => (
-                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
-                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
-                        (layout.pill.y + layout.pill.height - 4.0)
-                            .min(by - 4.0)
-                            .floor()
-                            .clamp(0.0, ch as f32) as i32,
-                        (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
-                    ),
-                    dock_core::DockPosition::Bottom => (
-                        (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
-                        (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
-                        (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
-                        (layout.pill.y + 4.0)
-                            .max(by + bh + 4.0)
-                            .ceil()
-                            .clamp(0.0, ch as f32) as i32,
-                    ),
-                };
-                if px1 > px0 && py1 > py0 {
-                    rects.push((px0, py0, px1 - px0, py1 - py0));
-                }
+        // Cuando hay vista previa de ventanas o tarjeta multimedia abierta, añadimos su caja y puente a la píldora
+        let hover_popover_box = self
+            .window_preview
+            .as_ref()
+            .and_then(|wp| wp.layout.as_ref().map(|pl| pl.box_rect))
+            .or_else(|| {
+                self.media_preview
+                    .as_ref()
+                    .and_then(|mp| mp.layout.as_ref().map(|ml| ml.box_rect))
+            });
+        if let Some([bx, by, bw, bh]) = hover_popover_box {
+            let (px0, px1, py0, py1) = match self.config.position {
+                dock_core::DockPosition::Left => (
+                    (layout.pill.x + layout.pill.width - 4.0)
+                        .min(bx - 4.0)
+                        .floor()
+                        .clamp(0.0, cw as f32) as i32,
+                    (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                    (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                    (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                ),
+                dock_core::DockPosition::Right => (
+                    (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                    (layout.pill.x + 4.0)
+                        .max(bx + bw + 4.0)
+                        .ceil()
+                        .clamp(0.0, cw as f32) as i32,
+                    (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                    (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                ),
+                dock_core::DockPosition::Top => (
+                    (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                    (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                    (layout.pill.y + layout.pill.height - 4.0)
+                        .min(by - 4.0)
+                        .floor()
+                        .clamp(0.0, ch as f32) as i32,
+                    (by + bh + 4.0).ceil().clamp(0.0, ch as f32) as i32,
+                ),
+                dock_core::DockPosition::Bottom => (
+                    (bx - 4.0).floor().clamp(0.0, cw as f32) as i32,
+                    (bx + bw + 4.0).ceil().clamp(0.0, cw as f32) as i32,
+                    (by - 4.0).floor().clamp(0.0, ch as f32) as i32,
+                    (layout.pill.y + 4.0)
+                        .max(by + bh + 4.0)
+                        .ceil()
+                        .clamp(0.0, ch as f32) as i32,
+                ),
+            };
+            if px1 > px0 && py1 > py0 {
+                rects.push((px0, py0, px1 - px0, py1 - py0));
             }
         }
 

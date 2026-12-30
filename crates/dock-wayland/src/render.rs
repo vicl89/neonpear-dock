@@ -7,7 +7,10 @@ use smithay_client_toolkit::{
     shell::WaylandSurface,
 };
 
-use crate::{DockApp, screenshot, stack_thumbs, StackLayout, WindowPreviewState};
+use crate::{
+    media_art, screenshot, stack_thumbs, DockApp, MediaPreviewState, StackLayout,
+    WindowPreviewState, MEDIA_PROGRESS_TICK_MS,
+};
 
 impl DockApp {
     pub(super) fn should_hide_now(&self) -> bool {
@@ -56,6 +59,240 @@ impl DockApp {
         if self.peeked_uuid != effective {
             self.peeked_uuid = effective.clone();
             screenshot::highlight_windows(effective.into_iter().collect());
+        }
+    }
+
+    pub(super) fn find_mpris_player_for_entry(
+        &self,
+        idx: usize,
+    ) -> Option<dock_core::media::MprisPlayerState> {
+        if !self.config.show_media_previews || self.mpris_players.is_empty() {
+            return None;
+        }
+        let entry = self.entries.get(idx)?;
+        let DockEntryKind::App(ref app) = entry.kind else {
+            return None;
+        };
+        let (pids, titles) = self.window_tracker.window_pids_and_titles_for_app(app);
+        let players: Vec<dock_core::media::MprisPlayerState> =
+            self.mpris_players.values().cloned().collect();
+        dock_core::media::match_mpris_player(&players, app, &pids, &titles).cloned()
+    }
+
+    pub(super) fn has_hover_preview_for(&self, idx: usize) -> bool {
+        if self.find_mpris_player_for_entry(idx).is_some() {
+            return true;
+        }
+        if !self.config.show_window_previews {
+            return false;
+        }
+        matches!(
+            self.entries.get(idx).map(|e| &e.kind),
+            Some(DockEntryKind::App(app))
+                if !self.window_tracker.preview_windows_for_app(app).is_empty()
+        )
+    }
+
+    pub(super) fn open_hover_preview_for(&mut self, idx: usize) -> bool {
+        if let Some(player) = self.find_mpris_player_for_entry(idx) {
+            return self.open_media_preview_for(idx, player);
+        }
+        let cleared_media = self.clear_media_preview();
+        self.open_window_preview_for(idx) || cleared_media
+    }
+
+    pub(super) fn open_media_preview_for(
+        &mut self,
+        idx: usize,
+        player: dock_core::media::MprisPlayerState,
+    ) -> bool {
+        if !self.config.show_media_previews {
+            return false;
+        }
+        let (entry_key, app_name) = match self.entries.get(idx) {
+            Some(entry) => match &entry.kind {
+                DockEntryKind::App(app) => (entry.key.clone(), app.name.clone()),
+                _ => return false,
+            },
+            None => return false,
+        };
+        let same_already_open = self.media_preview.as_ref().is_some_and(|mp| {
+            mp.entry_idx == idx
+                && mp.entry_key == entry_key
+                && mp.bus_name == player.bus_name
+        });
+        if same_already_open {
+            return false;
+        }
+
+        self.window_preview = None;
+        self.set_window_peek(None);
+
+        let bus_name = player.bus_name.clone();
+        let _ = self
+            .mpris_cmd_tx
+            .send(dock_core::media::MprisCommand::RefreshPosition {
+                bus_name: bus_name.clone(),
+            });
+
+        let artwork_url = player.art_url.clone();
+        let artwork_generation = if let Some(ref url) = artwork_url {
+            let art_px = (dock_core::media::MEDIA_ART_SIZE * self.scale_factor)
+                .ceil()
+                .clamp(96.0, 256.0) as u32;
+            media_art::request_media_art(
+                bus_name.clone(),
+                url.clone(),
+                art_px,
+                self.event_tx.clone(),
+            )
+        } else {
+            media_art::cancel_pending();
+            0
+        };
+
+        self.media_preview = Some(MediaPreviewState {
+            entry_idx: idx,
+            entry_key,
+            app_name,
+            bus_name,
+            player,
+            artwork_url,
+            artwork_generation,
+            artwork: None,
+            layout: None,
+            hovered: None,
+            last_rendered_elapsed_sec: None,
+            last_rendered_remaining_sec: None,
+            last_rendered_bar_px: None,
+            dirty: true,
+        });
+        self.sync_media_progress_timer();
+        true
+    }
+
+    pub(super) fn clear_media_preview(&mut self) -> bool {
+        self.media_progress_deadline = None;
+        media_art::cancel_pending();
+        self.media_preview.take().is_some()
+    }
+
+    pub(super) fn sync_media_progress_timer(&mut self) {
+        let should_tick = self.media_preview.as_ref().is_some_and(|mp| {
+            mp.player.status == dock_core::media::PlaybackStatus::Playing
+                && mp.player.length_us > 0
+        });
+        if should_tick {
+            if self.media_progress_deadline.is_none() {
+                self.media_progress_deadline =
+                    Some(Instant::now() + Duration::from_millis(MEDIA_PROGRESS_TICK_MS));
+            }
+        } else {
+            self.media_progress_deadline = None;
+        }
+    }
+
+    pub(super) fn handle_mpris_update(&mut self, player: dock_core::media::MprisPlayerState) {
+        let bus_name = player.bus_name.clone();
+        self.mpris_players.insert(bus_name.clone(), player.clone());
+
+        if let Some(open_entry_idx) = self
+            .media_preview
+            .as_ref()
+            .filter(|mp| mp.bus_name == bus_name)
+            .map(|mp| mp.entry_idx)
+        {
+            let dock_app = self
+                .entries
+                .get(open_entry_idx)
+                .and_then(dock_core::desktop::DockEntry::as_app);
+            if !self.config.show_media_previews || !player.should_show_preview(dock_app) {
+                self.clear_media_preview();
+                if self.physics.icon_at_cursor(&self.config) == Some(open_entry_idx) {
+                    let _ = self.open_window_preview_for(open_entry_idx);
+                }
+                self.request_redraw();
+                return;
+            }
+
+            let art_px = (dock_core::media::MEDIA_ART_SIZE * self.scale_factor)
+                .ceil()
+                .clamp(96.0, 256.0) as u32;
+            if let Some(ref mut mp) = self.media_preview {
+                if mp.artwork_url != player.art_url {
+                    mp.artwork = None;
+                    mp.artwork_url = player.art_url.clone();
+                    if let Some(ref url) = mp.artwork_url {
+                        mp.artwork_generation = media_art::request_media_art(
+                            bus_name.clone(),
+                            url.clone(),
+                            art_px,
+                            self.event_tx.clone(),
+                        );
+                    } else {
+                        media_art::cancel_pending();
+                        mp.artwork_generation = 0;
+                    }
+                }
+                mp.player = player;
+                mp.last_rendered_elapsed_sec = None;
+                mp.last_rendered_remaining_sec = None;
+                mp.last_rendered_bar_px = None;
+                mp.dirty = true;
+            }
+            self.sync_media_progress_timer();
+            self.request_redraw();
+            return;
+        }
+
+        // Si había una vista previa de ventanas abierta en este ícono y ahora empieza a reproducir,
+        // reemplazarla automáticamente por la tarjeta multimedia.
+        if let Some(wp_idx) = self.window_preview.as_ref().map(|wp| wp.entry_idx) {
+            if let Some(matched) = self.find_mpris_player_for_entry(wp_idx) {
+                if matched.bus_name == bus_name && self.open_media_preview_for(wp_idx, matched) {
+                    self.request_redraw();
+                }
+            }
+        }
+    }
+
+    pub(super) fn handle_mpris_removed(&mut self, bus_name: &str) {
+        self.mpris_players.remove(bus_name);
+        if let Some(open_entry_idx) = self
+            .media_preview
+            .as_ref()
+            .filter(|mp| mp.bus_name == bus_name)
+            .map(|mp| mp.entry_idx)
+        {
+            self.clear_media_preview();
+            if self.physics.icon_at_cursor(&self.config) == Some(open_entry_idx) {
+                let _ = self.open_window_preview_for(open_entry_idx);
+            }
+            self.request_redraw();
+        }
+    }
+
+    pub(super) fn handle_mpris_position_synced(
+        &mut self,
+        bus_name: &str,
+        position_us: i64,
+        captured_at: Instant,
+    ) {
+        let clamped = position_us.max(0);
+        if let Some(p) = self.mpris_players.get_mut(bus_name) {
+            p.position_us = clamped;
+            p.position_updated_at = captured_at;
+        }
+        if let Some(ref mut mp) = self.media_preview {
+            if mp.bus_name == bus_name {
+                mp.player.position_us = clamped;
+                mp.player.position_updated_at = captured_at;
+                mp.last_rendered_elapsed_sec = None;
+                mp.last_rendered_remaining_sec = None;
+                mp.last_rendered_bar_px = None;
+                mp.dirty = true;
+                self.request_redraw();
+            }
         }
     }
 
@@ -114,7 +351,9 @@ impl DockApp {
         self.preview_close_deadline = None;
         self.preview_hover_idx = None;
         self.set_window_peek(None);
-        self.window_preview.take().is_some()
+        let cleared_win = self.window_preview.take().is_some();
+        let cleared_media = self.clear_media_preview();
+        cleared_win || cleared_media
     }
 
     pub(super) fn next_timeout(&self) -> Option<Duration> {
@@ -125,6 +364,7 @@ impl DockApp {
             self.menu_leave_deadline,
             self.preview_open_deadline,
             self.preview_close_deadline,
+            self.media_progress_deadline,
         ]
             .into_iter()
             .flatten()
@@ -164,7 +404,7 @@ impl DockApp {
                     && self.divider_resize.is_none()
                 {
                     if let Some(idx) = self.preview_hover_idx {
-                        if self.open_window_preview_for(idx) {
+                        if self.open_hover_preview_for(idx) {
                             self.request_redraw();
                         }
                     }
@@ -176,7 +416,9 @@ impl DockApp {
             if now >= deadline {
                 self.preview_close_deadline = None;
                 self.set_window_peek(None);
-                if self.window_preview.take().is_some() {
+                let closed_win = self.window_preview.take().is_some();
+                let closed_media = self.clear_media_preview();
+                if closed_win || closed_media {
                     if self.config.hiding_enabled()
                         && !self.physics.is_cursor_inside()
                         && self.should_hide_now()
@@ -190,6 +432,50 @@ impl DockApp {
             }
         }
 
+        if let Some(deadline) = self.media_progress_deadline {
+            if now >= deadline {
+                self.media_progress_deadline = None;
+                let mut should_rearm = false;
+                let mut visual_changed = false;
+                let scale = self.scale_factor;
+                if let Some(ref mut mp) = self.media_preview {
+                    if mp.player.status == dock_core::media::PlaybackStatus::Playing
+                        && mp.player.length_us > 0
+                    {
+                        should_rearm = true;
+                        let pos_us = mp.player.estimated_position_us(now);
+                        let elapsed_sec = pos_us / 1_000_000;
+                        let remaining_sec =
+                            mp.player.length_us.saturating_sub(pos_us).max(0) / 1_000_000;
+                        let bar_px = mp
+                            .layout
+                            .as_ref()
+                            .and_then(|l| l.progress_bar_rect)
+                            .map(|r| {
+                                (r[2] * scale * mp.player.progress_fraction(now))
+                                    .round()
+                                    .max(0.0) as u32
+                            });
+
+                        if mp.last_rendered_elapsed_sec != Some(elapsed_sec)
+                            || mp.last_rendered_remaining_sec != Some(remaining_sec)
+                            || mp.last_rendered_bar_px != bar_px
+                        {
+                            mp.dirty = true;
+                            visual_changed = true;
+                        }
+                    }
+                }
+                if should_rearm {
+                    self.media_progress_deadline =
+                        Some(now + Duration::from_millis(MEDIA_PROGRESS_TICK_MS));
+                }
+                if visual_changed {
+                    self.request_redraw();
+                }
+            }
+        }
+
         if let Some(deadline) = self.hide_deadline {
             if now >= deadline {
                 self.hide_deadline = None;
@@ -197,6 +483,7 @@ impl DockApp {
                     && !self.physics.is_cursor_inside()
                     && !self.physics.has_menu()
                     && self.window_preview.is_none()
+                    && self.media_preview.is_none()
                     && self.should_hide_now()
                     && self.physics.set_hidden(true)
                 {
@@ -254,7 +541,10 @@ impl DockApp {
 
         let mut layout = self.physics.compute_frame(&self.config);
 
-        if self.drag_state.as_ref().is_some_and(|d| d.active) || self.window_preview.is_some() {
+        if self.drag_state.as_ref().is_some_and(|d| d.active)
+            || self.window_preview.is_some()
+            || self.media_preview.is_some()
+        {
             layout.tooltip = None;
         }
 
@@ -352,6 +642,44 @@ impl DockApp {
             }
         }
 
+        // Actualizar layout de vista previa multimedia MPRIS2 antes de calcular blur e input region
+        if let Some(ref mut mp) = self.media_preview {
+            if !self.config.show_media_previews
+                || self.physics.is_menu_open()
+                || self.fan_stack.is_some()
+            {
+                self.clear_media_preview();
+            } else if let Some(slot) = layout.icons.get(mp.entry_idx) {
+                let anchor_axis = if self.config.position.is_vertical() {
+                    slot.y + slot.height * 0.5
+                } else {
+                    slot.x + slot.width * 0.5
+                };
+                let pill_rect = [
+                    layout.pill.x,
+                    layout.pill.y,
+                    layout.pill.width,
+                    layout.pill.height,
+                ];
+                let computed = dock_core::media::MediaPreviewLayout::compute(
+                    anchor_axis,
+                    pill_rect,
+                    (layout.canvas_width, layout.canvas_height),
+                    self.config.position,
+                    mp.player.length_us > 0,
+                    mp.player.shuffle.is_some(),
+                    mp.player.loop_status.is_some(),
+                );
+                let prev_rect = mp.layout.as_ref().map(|prev| prev.box_rect);
+                if prev_rect != Some(computed.box_rect) || preview_style_changed {
+                    mp.dirty = true;
+                }
+                mp.layout = Some(computed);
+            } else {
+                self.clear_media_preview();
+            }
+        }
+
         let stack_blur_rect = self.fan_stack.as_ref().and_then(|fs| {
             if fs.progress <= 0.35 {
                 return None;
@@ -369,6 +697,15 @@ impl DockApp {
             .map(|pl| {
                 let [bx, by, bw, bh] = pl.box_rect;
                 (bx, by, bw, bh, 14.0)
+            })
+            .or_else(|| {
+                self.media_preview
+                    .as_ref()
+                    .and_then(|mp| mp.layout.as_ref())
+                    .map(|ml| {
+                        let [bx, by, bw, bh] = ml.box_rect;
+                        (bx, by, bw, bh, dock_core::media::MEDIA_CORNER_RADIUS)
+                    })
             });
         self.blur.update_regions(
             &self.compositor_state,
@@ -546,6 +883,37 @@ impl DockApp {
                 }
             } else {
                 renderer.clear_window_preview();
+            }
+
+            if let Some(ref mut mp) = self.media_preview {
+                if let Some(ref ml) = mp.layout {
+                    if mp.dirty {
+                        let pos_us = mp.player.estimated_position_us(now);
+                        renderer.set_media_preview(
+                            ml,
+                            &mp.player,
+                            &mp.app_name,
+                            pos_us,
+                            mp.artwork.as_ref(),
+                            mp.hovered,
+                            popover_glass_style,
+                        );
+                        mp.last_rendered_elapsed_sec = Some(pos_us / 1_000_000);
+                        mp.last_rendered_remaining_sec = Some(
+                            mp.player.length_us.saturating_sub(pos_us).max(0) / 1_000_000,
+                        );
+                        mp.last_rendered_bar_px = ml.progress_bar_rect.map(|r| {
+                            (r[2] * self.scale_factor * mp.player.progress_fraction(now))
+                                .round()
+                                .max(0.0) as u32
+                        });
+                        mp.dirty = false;
+                    }
+                } else {
+                    renderer.clear_media_preview();
+                }
+            } else {
+                renderer.clear_media_preview();
             }
 
             renderer.render(

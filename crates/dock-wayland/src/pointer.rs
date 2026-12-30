@@ -149,25 +149,62 @@ impl PointerHandler for DockApp {
                             }
                         }
                     }
+                    if let Some(ref mut mp) = self.media_preview {
+                        if let Some(ref ml) = mp.layout {
+                            if ml.contains(pos.0, pos.1) {
+                                over_preview = true;
+                                self.preview_close_deadline = None;
+                                self.preview_open_deadline = None;
+                                let hit = ml.hit_test(pos.0, pos.1);
+                                over_preview_interactive = hit.is_some_and(|h| match h {
+                                    dock_core::media::MediaPreviewHit::Previous => {
+                                        mp.player.can_go_previous
+                                    }
+                                    dock_core::media::MediaPreviewHit::Next => {
+                                        mp.player.can_go_next
+                                    }
+                                    dock_core::media::MediaPreviewHit::PlayPause => {
+                                        mp.player.can_toggle_play_pause()
+                                    }
+                                    dock_core::media::MediaPreviewHit::Shuffle => {
+                                        mp.player.shuffle.is_some()
+                                    }
+                                    dock_core::media::MediaPreviewHit::Loop => {
+                                        mp.player.loop_status.is_some()
+                                    }
+                                    dock_core::media::MediaPreviewHit::SeekBar(_) => {
+                                        mp.player.can_seek && mp.player.length_us > 0
+                                    }
+                                });
+                                if mp.hovered != hit {
+                                    mp.hovered = hit;
+                                    mp.dirty = true;
+                                }
+                            } else if mp.hovered.is_some() {
+                                mp.hovered = None;
+                                mp.dirty = true;
+                            }
+                        }
+                    }
                     self.set_window_peek(target_peek);
 
                     if !over_preview
-                        && self.config.show_window_previews
+                        && (self.config.show_window_previews || self.config.show_media_previews)
                         && self.fan_stack.is_none()
                         && !self.physics.is_menu_open()
                         && self.drag_state.is_none()
                     {
+                        let open_preview_idx = self
+                            .window_preview
+                            .as_ref()
+                            .map(|wp| wp.entry_idx)
+                            .or_else(|| self.media_preview.as_ref().map(|mp| mp.entry_idx));
                         if let Some(idx) = self.physics.icon_at_cursor(&self.config) {
-                            let has_windows = matches!(
-                                self.entries.get(idx).map(|e| &e.kind),
-                                Some(DockEntryKind::App(app))
-                                    if !self.window_tracker.preview_windows_for_app(app).is_empty()
-                            );
-                            if has_windows {
+                            if self.has_hover_preview_for(idx) {
                                 self.preview_close_deadline = None;
-                                if let Some(ref wp) = self.window_preview {
-                                    if wp.entry_idx != idx {
-                                        let _ = self.open_window_preview_for(idx);
+                                if let Some(open_idx) = open_preview_idx {
+                                    if open_idx != idx {
+                                        let _ = self.open_hover_preview_for(idx);
                                     }
                                 } else if self.preview_hover_idx != Some(idx)
                                     || self.preview_open_deadline.is_none()
@@ -181,7 +218,7 @@ impl PointerHandler for DockApp {
                             } else {
                                 self.preview_hover_idx = None;
                                 self.preview_open_deadline = None;
-                                if self.window_preview.is_some()
+                                if open_preview_idx.is_some()
                                     && self.preview_close_deadline.is_none()
                                 {
                                     self.preview_close_deadline = Some(
@@ -193,7 +230,7 @@ impl PointerHandler for DockApp {
                         } else {
                             self.preview_hover_idx = None;
                             self.preview_open_deadline = None;
-                            if self.window_preview.is_some()
+                            if open_preview_idx.is_some()
                                 && self.preview_close_deadline.is_none()
                             {
                                 self.preview_close_deadline = Some(
@@ -351,7 +388,9 @@ impl PointerHandler for DockApp {
                     self.preview_hover_idx = None;
                     self.preview_open_deadline = None;
                     self.set_window_peek(None);
-                    if self.window_preview.is_some() {
+                    let any_preview_open =
+                        self.window_preview.is_some() || self.media_preview.is_some();
+                    if any_preview_open {
                         self.preview_close_deadline = Some(
                             Instant::now() + Duration::from_millis(PREVIEW_CLOSE_GRACE_MS),
                         );
@@ -359,7 +398,7 @@ impl PointerHandler for DockApp {
                     if self.physics.is_menu_open() {
                         self.menu_leave_deadline =
                             Some(Instant::now() + Duration::from_millis(MENU_LEAVE_GRACE_MS));
-                    } else if self.window_preview.is_none()
+                    } else if !any_preview_open
                         && self.config.hiding_enabled()
                         && self.should_hide_now()
                     {
@@ -370,6 +409,9 @@ impl PointerHandler for DockApp {
                     needs_redraw = true;
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
+                    if self.clear_window_preview() {
+                        needs_redraw = true;
+                    }
                     if self.fan_stack.is_some() {
                         self.fan_stack = None;
             stack_thumbs::cancel_pending();
@@ -500,6 +542,86 @@ impl PointerHandler for DockApp {
                         fs.dirty = true;
                         needs_redraw = true;
                         continue;
+                    }
+                    let click_pos = (event.position.0 as f32, event.position.1 as f32);
+                    if let Some(ref mut mp) = self.media_preview {
+                        if let Some(ref ml) = mp.layout {
+                            if ml.contains(click_pos.0, click_pos.1) {
+                                if let Some(hit) = ml.hit_test(click_pos.0, click_pos.1) {
+                                    let cmd = match hit {
+                                        dock_core::media::MediaPreviewHit::Previous
+                                            if mp.player.can_go_previous =>
+                                        {
+                                            Some(dock_core::media::MprisCommand::Previous {
+                                                bus_name: mp.bus_name.clone(),
+                                            })
+                                        }
+                                        dock_core::media::MediaPreviewHit::Next
+                                            if mp.player.can_go_next =>
+                                        {
+                                            Some(dock_core::media::MprisCommand::Next {
+                                                bus_name: mp.bus_name.clone(),
+                                            })
+                                        }
+                                        dock_core::media::MediaPreviewHit::PlayPause
+                                            if mp.player.can_toggle_play_pause() =>
+                                        {
+                                            Some(dock_core::media::MprisCommand::PlayPause {
+                                                bus_name: mp.bus_name.clone(),
+                                            })
+                                        }
+                                        dock_core::media::MediaPreviewHit::Shuffle => {
+                                            mp.player.shuffle.map(|cur| {
+                                                dock_core::media::MprisCommand::SetShuffle {
+                                                    bus_name: mp.bus_name.clone(),
+                                                    enabled: !cur,
+                                                }
+                                            })
+                                        }
+                                        dock_core::media::MediaPreviewHit::Loop => {
+                                            mp.player.loop_status.map(|cur| {
+                                                dock_core::media::MprisCommand::SetLoopStatus {
+                                                    bus_name: mp.bus_name.clone(),
+                                                    status: cur.next_cycle(),
+                                                }
+                                            })
+                                        }
+                                        dock_core::media::MediaPreviewHit::SeekBar(_) => {
+                                            ml.progress_bar_rect.and_then(|bar| {
+                                                let target_us =
+                                                    dock_core::media::seek_position_from_x(
+                                                        bar,
+                                                        click_pos.0,
+                                                        mp.player.length_us,
+                                                        mp.player.can_seek,
+                                                    )?;
+                                                let now = Instant::now();
+                                                let current_us =
+                                                    mp.player.estimated_position_us(now);
+                                                mp.player.position_us = target_us;
+                                                mp.player.position_updated_at = now;
+                                                mp.last_rendered_elapsed_sec = None;
+                                                mp.last_rendered_remaining_sec = None;
+                                                mp.last_rendered_bar_px = None;
+                                                mp.dirty = true;
+                                                Some(dock_core::media::MprisCommand::SetPosition {
+                                                    bus_name: mp.bus_name.clone(),
+                                                    track_id: mp.player.track_id.clone(),
+                                                    target_us,
+                                                    current_us,
+                                                })
+                                            })
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(cmd) = cmd {
+                                        let _ = self.mpris_cmd_tx.send(cmd);
+                                        needs_redraw = true;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                     }
                     if let Some(hit_action) = self.window_preview.as_ref().and_then(|wp| {
                         let pl = wp.layout.as_ref()?;

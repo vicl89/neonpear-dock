@@ -2,6 +2,7 @@ mod activities;
 mod badges;
 mod config_watch;
 mod mounts;
+mod mpris;
 mod trash;
 
 use calloop::channel::{self, Sender};
@@ -116,6 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (theme_tx, theme_rx) = channel::channel::<SystemEvent>();
     badges::spawn_badge_monitor(theme_tx.clone());
     activities::spawn_activity_monitor(theme_tx.clone());
+    let mpris_cmd_tx = mpris::spawn_mpris_monitor(theme_tx.clone());
     let trash_tx = theme_tx.clone();
     let config_tx = theme_tx.clone();
     let dnd_tx = theme_tx.clone();
@@ -146,7 +148,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mounts_tx = config_tx.clone();
     mounts::spawn_mounts_watcher(mounts_tx);
     let _config_watcher = config_watch::spawn_config_watcher(config_tx);
-    dock_wayland::run_wayland_loop(config, catalog, apps, trash_full, dnd_tx, theme_rx)?;
+    dock_wayland::run_wayland_loop(
+        config,
+        catalog,
+        apps,
+        trash_full,
+        dnd_tx,
+        theme_rx,
+        mpris_cmd_tx,
+    )?;
     Ok(())
 }
 

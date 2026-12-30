@@ -3,6 +3,7 @@ mod dividers;
 mod badges;
 mod dots;
 mod menu;
+mod media_preview;
 mod preview;
 mod progress;
 mod tooltip;
@@ -91,6 +92,7 @@ pub struct DockRenderer {
     tooltip_pipeline: tooltip::TooltipPipeline,
     menu_pipeline: menu::MenuPipeline,
     preview_pipeline: preview::PreviewPipeline,
+    media_preview_pipeline: media_preview::MediaPreviewPipeline,
     stack_pipeline: stack::FanStackPipeline,
     fan_stack_opacity: f32,
     badge_pipeline: badges::BadgePipeline,
@@ -591,6 +593,7 @@ impl DockRenderer {
         let tooltip_pipeline = tooltip::TooltipPipeline::new(&device, format);
         let menu_pipeline = menu::MenuPipeline::new(&device, format);
         let preview_pipeline = preview::PreviewPipeline::new(&device, format);
+        let media_preview_pipeline = media_preview::MediaPreviewPipeline::new(&device, format);
         let stack_pipeline = stack::FanStackPipeline::new(&device, format);
         let badge_pipeline = badges::BadgePipeline::new(&device, format);
         let progress_pipeline = progress::ProgressPipeline::new(&device, format);
@@ -618,6 +621,7 @@ impl DockRenderer {
             tooltip_pipeline,
             menu_pipeline,
             preview_pipeline,
+            media_preview_pipeline,
             stack_pipeline,
             fan_stack_opacity: 0.0,
             badge_pipeline,
@@ -958,6 +962,39 @@ impl DockRenderer {
         self.preview_pipeline.clear();
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_media_preview(
+        &mut self,
+        layout: &dock_core::media::MediaPreviewLayout,
+        player: &dock_core::media::MprisPlayerState,
+        app_name: &str,
+        position_us: i64,
+        artwork: Option<&dock_core::media::MediaArtwork>,
+        hovered: Option<dock_core::media::MediaPreviewHit>,
+        glass: GlassStyle,
+    ) {
+        let res = [self.config.width as f32, self.config.height as f32];
+        self.media_preview_pipeline.update(
+            &self.device,
+            &self.queue,
+            res,
+            self.scale_factor,
+            glass,
+            layout,
+            player,
+            app_name,
+            position_us,
+            artwork,
+            hovered,
+            &mut self.font_system,
+            &mut self.swash_cache,
+        );
+    }
+
+    pub fn clear_media_preview(&mut self) {
+        self.media_preview_pipeline.clear();
+    }
+
     pub fn render(&mut self,
         layout: &FrameLayout,
         logical_corner_radius: f32,
@@ -1089,8 +1126,9 @@ impl DockRenderer {
             // 4. Tooltip flotante
             self.tooltip_pipeline.draw(&mut pass, tooltip_visible);
 
-            // 4.5 Vista previa de ventanas
+            // 4.5 Vista previa de ventanas / multimedia MPRIS2
             self.preview_pipeline.draw(&mut pass);
+            self.media_preview_pipeline.draw(&mut pass);
 
             // 5. Menú contextual
             self.menu_pipeline.draw(&mut pass, menu_visible);
