@@ -500,6 +500,15 @@ impl SettingsApp {
                 {
                     self.dirty = true;
                 }
+                if ui
+                    .checkbox(
+                        &mut self.config.current_activity_only,
+                        t.current_activity_only,
+                    )
+                    .changed()
+                {
+                    self.dirty = true;
+                }
                 ui.add_enabled_ui(!self.config.active_apps_only, |ui| {
                     if ui
                         .checkbox(

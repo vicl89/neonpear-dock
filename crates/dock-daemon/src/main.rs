@@ -1,3 +1,4 @@
+mod activities;
 mod badges;
 mod config_watch;
 mod mounts;
@@ -89,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (theme_tx, theme_rx) = channel::channel::<SystemEvent>();
     badges::spawn_badge_monitor(theme_tx.clone());
+    activities::spawn_activity_monitor(theme_tx.clone());
     let trash_tx = theme_tx.clone();
     let config_tx = theme_tx.clone();
     let dnd_tx = theme_tx.clone();

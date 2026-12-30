@@ -25,6 +25,7 @@ const STATE_FULLSCREEN: u32 = 0x8;
 const STATE_ON_ALL_DESKTOPS: u32 = 0x40;
 const STATE_DEMANDS_ATTENTION: u32 = 0x80;
 const STATE_SKIP_TASKBAR: u32 = 0x1000;
+const MIN_ACTIVITY_PROTOCOL_VERSION: u32 = 14;
 
 struct TrackedWindow {
     pid: Option<u32>,
@@ -37,6 +38,7 @@ struct TrackedWindow {
     order: u64,
     last_min_geom: Option<(u32, u32, u32, u32)>,
     virtual_desktops: HashSet<String>,
+    activities: HashSet<String>,
 }
 
 impl TrackedWindow {
@@ -76,12 +78,19 @@ pub struct WindowTracker {
     desktop_ids: HashMap<ObjectId, String>,
     active_desktops: HashSet<String>,
     filter_current_desktop: bool,
+    current_activity: Option<String>,
+    filter_current_activity: bool,
     windows: HashMap<ObjectId, TrackedWindow>,
     next_order: u64,
 }
 
 impl WindowTracker {
-    pub fn bind<D>(globals: &GlobalList, qh: &QueueHandle<D>, filter_current_desktop: bool) -> Self
+    pub fn bind<D>(
+        globals: &GlobalList,
+        qh: &QueueHandle<D>,
+        filter_current_desktop: bool,
+        filter_current_activity: bool,
+    ) -> Self
     where
         D: Dispatch<OrgKdePlasmaWindowManagement, ()>
             + Dispatch<OrgKdePlasmaVirtualDesktopManagement, ()>
@@ -94,6 +103,13 @@ impl WindowTracker {
                     version = mgr.version(),
                     "Protocolo org_kde_plasma_window_management activo"
                 );
+                if mgr.version() < MIN_ACTIVITY_PROTOCOL_VERSION {
+                    tracing::warn!(
+                        version = mgr.version(),
+                        required = MIN_ACTIVITY_PROTOCOL_VERSION,
+                        "org_kde_plasma_window_management < v14; el compositor no emitirá eventos de Actividad"
+                    );
+                }
                 Some(mgr)
             }
             Err(_) => {
@@ -132,6 +148,8 @@ impl WindowTracker {
             desktop_ids: HashMap::new(),
             active_desktops: HashSet::new(),
             filter_current_desktop,
+            current_activity: None,
+            filter_current_activity,
             windows: HashMap::new(),
             next_order: 0,
         }
@@ -141,6 +159,26 @@ impl WindowTracker {
     pub fn set_filter_current_desktop(&mut self, enabled: bool) -> bool {
         if self.filter_current_desktop != enabled {
             self.filter_current_desktop = enabled;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_filter_current_activity(&mut self, enabled: bool) -> bool {
+        if self.filter_current_activity != enabled {
+            self.filter_current_activity = enabled;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_current_activity(&mut self, activity_id: Option<String>) -> bool {
+        let normalized = activity_id.and_then(|id| {
+            let trimmed = id.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        if self.current_activity != normalized {
+            self.current_activity = normalized;
             return true;
         }
         false
@@ -207,22 +245,25 @@ impl WindowTracker {
     }
 
     fn is_on_current_desktop(&self, win: &TrackedWindow) -> bool {
-        if self.active_desktops.is_empty() || win.on_all_desktops() || win.virtual_desktops.is_empty() {
-            return true;
-        }
-        win.virtual_desktops
-            .iter()
-            .any(|d| self.active_desktops.contains(d))
+        matches_current_desktop(
+            &self.active_desktops,
+            win.on_all_desktops(),
+            &win.virtual_desktops,
+        )
+    }
+
+    fn is_on_current_activity(&self, win: &TrackedWindow) -> bool {
+        matches_current_activity(self.current_activity.as_deref(), &win.activities)
     }
 
     fn is_window_included(&self, win: &TrackedWindow) -> bool {
-        if win.skip_taskbar() {
-            return false;
-        }
-        if self.filter_current_desktop && !self.is_on_current_desktop(win) {
-            return false;
-        }
-        true
+        window_matches_filters(
+            win.skip_taskbar(),
+            self.filter_current_desktop,
+            self.is_on_current_desktop(win),
+            self.filter_current_activity,
+            self.is_on_current_activity(win),
+        )
     }
 
     /// Procesa eventos del gestor de ventanas de KWin y solicita el handle de cada ventana nueva.
@@ -265,6 +306,7 @@ impl WindowTracker {
                 order,
                 last_min_geom: None,
                 virtual_desktops: HashSet::new(),
+                activities: HashSet::new(),
             },
         );
     }
@@ -338,6 +380,22 @@ impl WindowTracker {
                 }
                 false
             }
+            WindowEvent::ActivityEntered { id: activity_id } => {
+                if let Some(entry) = self.windows.get_mut(&id) {
+                    if !activity_id.is_empty() && entry.activities.insert(activity_id) {
+                        return true;
+                    }
+                }
+                false
+            }
+            WindowEvent::ActivityLeft { id: activity_id } => {
+                if let Some(entry) = self.windows.get_mut(&id) {
+                    if entry.activities.remove(&activity_id) {
+                        return true;
+                    }
+                }
+                false
+            }
             WindowEvent::Unmapped => {
                 if let Some(removed) = self.windows.remove(&id) {
                     if removed.handle.version() >= 4 {
@@ -362,7 +420,11 @@ impl WindowTracker {
         let own_norm = normalize_id(own_namespace);
 
         for win in self.windows.values() {
-            if win.skip_taskbar() || win.is_minimized() || !self.is_on_current_desktop(win) {
+            if win.skip_taskbar()
+                || win.is_minimized()
+                || !self.is_on_current_desktop(win)
+                || !self.is_on_current_activity(win)
+            {
                 continue;
             }
             if !own_norm.is_empty() && normalize_id(&win.app_id) == own_norm {
@@ -743,6 +805,55 @@ impl WindowTracker {
     }
 }
 
+/// Evalúa si una ventana pertenece a alguno de los escritorios virtuales activos.
+fn matches_current_desktop(
+    active_desktops: &HashSet<String>,
+    on_all_desktops: bool,
+    window_desktops: &HashSet<String>,
+) -> bool {
+    if active_desktops.is_empty() || on_all_desktops || window_desktops.is_empty() {
+        return true;
+    }
+    window_desktops
+        .iter()
+        .any(|d| active_desktops.contains(d))
+}
+
+/// Evalúa si una ventana pertenece a la Actividad actual de KDE Plasma.
+/// Si no conocemos la actividad actual (fallback sin D-Bus) o la ventana no tiene actividades
+/// asignadas ("Todas las actividades"), se considera incluida.
+fn matches_current_activity(
+    current_activity: Option<&str>,
+    window_activities: &HashSet<String>,
+) -> bool {
+    let Some(active) = current_activity.filter(|id| !id.is_empty()) else {
+        return true;
+    };
+    if window_activities.is_empty() {
+        return true;
+    }
+    window_activities.contains(active)
+}
+
+fn window_matches_filters(
+    skip_taskbar: bool,
+    filter_current_desktop: bool,
+    on_current_desktop: bool,
+    filter_current_activity: bool,
+    on_current_activity: bool,
+) -> bool {
+    if skip_taskbar {
+        return false;
+    }
+    if filter_current_desktop && !on_current_desktop {
+        return false;
+    }
+    if filter_current_activity && !on_current_activity {
+        return false;
+    }
+    true
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WindowCandidate {
     order: u64,
@@ -864,5 +975,63 @@ mod tests {
             },
         ];
         assert_eq!(select_windows_to_minimize(&candidates), vec![1, 3]);
+    }
+
+    #[test]
+    fn plasma_window_management_protocol_supports_activities() {
+        assert!(OrgKdePlasmaWindowManagement::interface().version >= MIN_ACTIVITY_PROTOCOL_VERSION);
+        assert!(OrgKdePlasmaWindow::interface().version >= MIN_ACTIVITY_PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn matches_current_activity_handles_fallback_and_all_activities() {
+        let mut only_work = HashSet::new();
+        only_work.insert("act-work".to_string());
+
+        // Fallback cuando org.kde.ActivityManager no está disponible (None o cadena vacía)
+        assert!(matches_current_activity(None, &only_work));
+        assert!(matches_current_activity(Some(""), &only_work));
+
+        // Ventana asignada a "Todas las actividades" (lista vacía) siempre se incluye
+        let all_activities = HashSet::new();
+        assert!(matches_current_activity(Some("act-work"), &all_activities));
+        assert!(matches_current_activity(Some("act-home"), &all_activities));
+    }
+
+    #[test]
+    fn matches_current_activity_filters_single_and_multi_activity_windows() {
+        let mut win_activities = HashSet::new();
+        win_activities.insert("act-work".to_string());
+
+        assert!(matches_current_activity(Some("act-work"), &win_activities));
+        assert!(!matches_current_activity(Some("act-home"), &win_activities));
+
+        // Ventana compartida en varias actividades
+        win_activities.insert("act-home".to_string());
+        assert!(matches_current_activity(Some("act-work"), &win_activities));
+        assert!(matches_current_activity(Some("act-home"), &win_activities));
+        assert!(!matches_current_activity(Some("act-gaming"), &win_activities));
+
+        // Al salir de todas las actividades pasa a "Todas las actividades"
+        win_activities.clear();
+        assert!(matches_current_activity(Some("act-gaming"), &win_activities));
+    }
+
+    #[test]
+    fn window_matches_filters_composes_desktop_activity_and_skip_taskbar() {
+        // skip_taskbar siempre excluye
+        assert!(!window_matches_filters(true, false, true, false, true));
+
+        // Filtros desactivados incluyen ventanas de otro escritorio u otra actividad
+        assert!(window_matches_filters(false, false, false, false, false));
+
+        // Solo filtro de actividad activo
+        assert!(window_matches_filters(false, false, false, true, true));
+        assert!(!window_matches_filters(false, false, true, true, false));
+
+        // Ambos filtros activos requieren coincidencia en escritorio Y actividad
+        assert!(window_matches_filters(false, true, true, true, true));
+        assert!(!window_matches_filters(false, true, false, true, true));
+        assert!(!window_matches_filters(false, true, true, true, false));
     }
 }

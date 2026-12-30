@@ -162,6 +162,8 @@ pub struct DockConfig {
     pub middle_click_action: MiddleClickAction,
     pub active_apps_only: bool,
     pub current_desktop_only: bool,
+    #[serde(default)]
+    pub current_activity_only: bool,
     pub show_recent_apps: bool,
     pub max_recent_apps: usize,
     pub show_launchpad: bool,
@@ -212,6 +214,7 @@ impl Default for DockConfig {
             middle_click_action: MiddleClickAction::default(),
             active_apps_only: false,
             current_desktop_only: false,
+            current_activity_only: false,
             show_recent_apps: true,
             max_recent_apps: 3,
             show_launchpad: false,
@@ -595,6 +598,37 @@ icon_size = 48.0
             );
             let parsed = DockConfig::from_toml_str(&serialized).expect("parseo válido");
             assert_eq!(parsed.middle_click_action, variant);
+        }
+    }
+
+    #[test]
+    fn current_activity_only_defaults_to_false_when_missing() {
+        let raw = r#"
+config_version = 1
+current_desktop_only = true
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(!migrated);
+        assert!(cfg.current_desktop_only);
+        assert!(!cfg.current_activity_only);
+    }
+
+    #[test]
+    fn current_activity_only_roundtrip_preserves_flag() {
+        for enabled in [false, true] {
+            let cfg = DockConfig {
+                current_activity_only: enabled,
+                ..Default::default()
+            };
+            let serialized = toml::to_string_pretty(&cfg).expect("serialización válida");
+            assert!(
+                serialized.contains(&format!("current_activity_only = {enabled}")),
+                "TOML esperado para current_activity_only = {enabled}\n{serialized}"
+            );
+            let (parsed, migrated) =
+                DockConfig::from_toml_str_with_status(&serialized).expect("parseo válido");
+            assert!(!migrated);
+            assert_eq!(parsed.current_activity_only, enabled);
         }
     }
 }

@@ -200,6 +200,7 @@ impl LauncherEntryState {
 #[derive(Debug, Clone)]
 pub enum SystemEvent {
     SetDark(bool),
+    CurrentActivityChanged(Option<String>),
     TrashChanged(bool),
     MountedDrivesChanged(Vec<dock_core::MountedDrive>),
     PinFolders(Vec<String>),
@@ -860,7 +861,12 @@ pub fn run_wayland_loop(
         layer_surface.wl_surface(),
         &qh,
     );
-    let window_tracker = WindowTracker::bind(&globals, &qh, config.current_desktop_only);
+    let window_tracker = WindowTracker::bind(
+        &globals,
+        &qh,
+        config.current_desktop_only,
+        config.current_activity_only,
+    );
     let (fractional_scale, viewport) = match (&fractional_scale_manager, &viewporter) {
         (Some(mgr), Some(vp_mgr)) => {
             tracing::info!("HiDPI fraccional (wp_fractional_scale_v1 + wp_viewport) activo");
@@ -986,6 +992,13 @@ pub fn run_wayland_loop(
                         state.theme.set_dark(is_dark);
                         state.request_redraw();
                     }
+                    SystemEvent::CurrentActivityChanged(activity_id) => {
+                        if state.window_tracker.set_current_activity(activity_id) {
+                            state.window_preview = None;
+                            state.set_window_peek(None);
+                            state.sync_dock_state();
+                        }
+                    }
                     SystemEvent::TrashChanged(full) => {
                         if state.trash_full != full {
                             tracing::info!(full, "Estado de la Papelera actualizado");
@@ -1035,6 +1048,9 @@ pub fn run_wayland_loop(
                         state
                             .window_tracker
                             .set_filter_current_desktop(new_config.current_desktop_only);
+                        state
+                            .window_tracker
+                            .set_filter_current_activity(new_config.current_activity_only);
                         state.config = new_config;
                         if let Some(renderer) = state.renderer.as_mut() {
                             renderer.set_text_styles(state.config.tooltip_text, state.config.stack_text);
