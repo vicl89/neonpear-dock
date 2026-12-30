@@ -2,6 +2,11 @@
 
 Historial de cambios y evolución de **NeonPear Dock** (anteriormente *Glassdock*).
 
+## [1.2.0] - 2026-12-29
+### Añadido
+- **Barras de progreso sobre íconos (`com.canonical.Unity.LauncherEntry`)**: renderizado minimalista acelerado por GPU (`progress.wgsl`) sobre el ícono de aplicaciones que reportan progreso por D-Bus (descargas, copias de archivos en Dolphin, compilaciones, etc.), con animación suave y adaptación al tema claro u oscuro.
+- **Acción configurable para el clic central sobre aplicaciones**: nuevo selector en *Comportamiento → Interacción* (traducido a los 9 idiomas) para elegir entre abrir una **nueva instancia** (por defecto), **cerrar la ventana activa**, **minimizar todas las ventanas** de la aplicación o **no realizar acción**.
+
 ## [1.1.1] - 2026-12-22
 ### Corregido
 - **Pico de ~99 % de CPU ante ráfagas de eventos de KWin (p. ej. al abrir la configuración de Klassy)**: añadida una caché en memoria dentro de `AppCatalog` para rutas de íconos resueltas (incluyendo fallos `None`), evitando búsquedas repetitivas en disco (`statx`) en cada `sync_dock_state()` y limpiándola únicamente al recibir `IconThemeChanged`.
