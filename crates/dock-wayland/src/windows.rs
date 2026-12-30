@@ -669,4 +669,200 @@ impl WindowTracker {
         }
         tracing::info!(app = %app.name, count = closed, "Solicitud de cierre enviada");
     }
+
+    /// Cierra la ventana activa de `app` (o la más reciente visible si ninguna tiene el foco).
+    /// Devuelve `true` si se envió la solicitud de cierre a una ventana.
+    pub fn close_active_window(&self, app: &DesktopApp) -> bool {
+        let matching: Vec<&TrackedWindow> = self
+            .windows
+            .values()
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
+            .collect();
+
+        let candidates: Vec<WindowCandidate> = matching
+            .iter()
+            .map(|w| WindowCandidate {
+                order: w.order,
+                active: w.is_active(),
+                minimized: w.is_minimized(),
+            })
+            .collect();
+
+        let Some(target_order) = select_window_to_close(&candidates) else {
+            return false;
+        };
+
+        if let Some(win) = matching.into_iter().find(|w| w.order == target_order) {
+            win.handle.close();
+            tracing::debug!(
+                app = %app.name,
+                title = %win.title,
+                active = win.is_active(),
+                "Solicitud de cierre enviada por clic central"
+            );
+            return true;
+        }
+
+        false
+    }
+
+    /// Minimiza todas las ventanas visibles (no minimizadas) de `app`.
+    /// Devuelve cuántas ventanas recibieron la solicitud de minimización.
+    pub fn minimize_all_windows(&self, app: &DesktopApp) -> usize {
+        let matching: Vec<&TrackedWindow> = self
+            .windows
+            .values()
+            .filter(|w| self.is_window_included(w) && app.matches_app_id(&w.app_id))
+            .collect();
+
+        let candidates: Vec<WindowCandidate> = matching
+            .iter()
+            .map(|w| WindowCandidate {
+                order: w.order,
+                active: w.is_active(),
+                minimized: w.is_minimized(),
+            })
+            .collect();
+
+        let orders = select_windows_to_minimize(&candidates);
+        let mut minimized = 0usize;
+        for order in orders {
+            if let Some(win) = matching.iter().find(|w| w.order == order) {
+                win.handle.set_state(STATE_MINIMIZED, STATE_MINIMIZED);
+                minimized += 1;
+            }
+        }
+        if minimized > 0 {
+            tracing::debug!(
+                app = %app.name,
+                count = minimized,
+                "Ventanas minimizadas por clic central"
+            );
+        }
+        minimized
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowCandidate {
+    order: u64,
+    active: bool,
+    minimized: bool,
+}
+
+/// Elige qué ventana cerrar con prioridad:
+/// 1) ventana activa (`STATE_ACTIVE`),
+/// 2) ventana visible no minimizada más reciente (`order` máximo),
+/// 3) ventana minimizada más reciente (`order` máximo).
+fn select_window_to_close(candidates: &[WindowCandidate]) -> Option<u64> {
+    if let Some(win) = candidates
+        .iter()
+        .filter(|w| w.active)
+        .max_by_key(|w| w.order)
+    {
+        return Some(win.order);
+    }
+
+    if let Some(win) = candidates
+        .iter()
+        .filter(|w| !w.minimized)
+        .max_by_key(|w| w.order)
+    {
+        return Some(win.order);
+    }
+
+    candidates.iter().max_by_key(|w| w.order).map(|w| w.order)
+}
+
+/// Devuelve los `order` de las ventanas visibles (no minimizadas) para minimizar.
+fn select_windows_to_minimize(candidates: &[WindowCandidate]) -> Vec<u64> {
+    candidates
+        .iter()
+        .filter(|w| !w.minimized)
+        .map(|w| w.order)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_window_to_close_prioritizes_active_window() {
+        let candidates = [
+            WindowCandidate {
+                order: 1,
+                active: true,
+                minimized: false,
+            },
+            WindowCandidate {
+                order: 5,
+                active: false,
+                minimized: false,
+            },
+        ];
+        assert_eq!(select_window_to_close(&candidates), Some(1));
+    }
+
+    #[test]
+    fn select_window_to_close_falls_back_to_latest_visible_window() {
+        let candidates = [
+            WindowCandidate {
+                order: 2,
+                active: false,
+                minimized: false,
+            },
+            WindowCandidate {
+                order: 7,
+                active: false,
+                minimized: true,
+            },
+            WindowCandidate {
+                order: 4,
+                active: false,
+                minimized: false,
+            },
+        ];
+        assert_eq!(select_window_to_close(&candidates), Some(4));
+    }
+
+    #[test]
+    fn select_window_to_close_falls_back_to_latest_minimized_when_all_minimized() {
+        let candidates = [
+            WindowCandidate {
+                order: 3,
+                active: false,
+                minimized: true,
+            },
+            WindowCandidate {
+                order: 9,
+                active: false,
+                minimized: true,
+            },
+        ];
+        assert_eq!(select_window_to_close(&candidates), Some(9));
+        assert_eq!(select_window_to_close(&[]), None);
+    }
+
+    #[test]
+    fn select_windows_to_minimize_skips_already_minimized() {
+        let candidates = [
+            WindowCandidate {
+                order: 1,
+                active: true,
+                minimized: false,
+            },
+            WindowCandidate {
+                order: 2,
+                active: false,
+                minimized: true,
+            },
+            WindowCandidate {
+                order: 3,
+                active: false,
+                minimized: false,
+            },
+        ];
+        assert_eq!(select_windows_to_minimize(&candidates), vec![1, 3]);
+    }
 }

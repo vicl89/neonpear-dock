@@ -58,6 +58,20 @@ pub enum HideMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiddleClickAction {
+    /// Lanza una nueva instancia de la aplicación (comportamiento por defecto).
+    #[default]
+    NewInstance,
+    /// Cierra la ventana activa de la aplicación (o la más reciente si ninguna tiene el foco).
+    CloseActiveWindow,
+    /// Minimiza todas las ventanas abiertas de la aplicación.
+    MinimizeAll,
+    /// No realiza ninguna acción sobre aplicaciones.
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FolderViewMode {
     #[default]
@@ -144,6 +158,8 @@ pub struct DockConfig {
     pub window_preview_scale: f32,
     pub hide_mode: HideMode,
     pub auto_hide_delay_ms: u64,
+    #[serde(default)]
+    pub middle_click_action: MiddleClickAction,
     pub active_apps_only: bool,
     pub current_desktop_only: bool,
     pub show_recent_apps: bool,
@@ -193,6 +209,7 @@ impl Default for DockConfig {
             window_preview_scale: 1.0,
             hide_mode: HideMode::DodgeWindows,
             auto_hide_delay_ms: 450,
+            middle_click_action: MiddleClickAction::default(),
             active_apps_only: false,
             current_desktop_only: false,
             show_recent_apps: true,
@@ -544,5 +561,40 @@ pinned_folders = ["/home/fernando/Descargas"]
             cfg.folder_sort_order("/home/fernando/Descargas"),
             FolderSortOrder::Name
         );
+    }
+
+    #[test]
+    fn middle_click_action_defaults_to_new_instance_when_missing() {
+        let raw = r#"
+config_version = 1
+icon_size = 48.0
+"#;
+        let (cfg, migrated) = DockConfig::from_toml_str_with_status(raw).expect("parseo válido");
+        assert!(!migrated);
+        assert_eq!(cfg.middle_click_action, MiddleClickAction::NewInstance);
+    }
+
+    #[test]
+    fn middle_click_action_roundtrip_all_variants() {
+        let cases = [
+            (MiddleClickAction::NewInstance, "new-instance"),
+            (MiddleClickAction::CloseActiveWindow, "close-active-window"),
+            (MiddleClickAction::MinimizeAll, "minimize-all"),
+            (MiddleClickAction::None, "none"),
+        ];
+
+        for (variant, expected_toml) in cases {
+            let cfg = DockConfig {
+                middle_click_action: variant,
+                ..Default::default()
+            };
+            let serialized = toml::to_string_pretty(&cfg).expect("serialización válida");
+            assert!(
+                serialized.contains(&format!("middle_click_action = \"{expected_toml}\"")),
+                "TOML esperado para {variant:?}: {expected_toml}\n{serialized}"
+            );
+            let parsed = DockConfig::from_toml_str(&serialized).expect("parseo válido");
+            assert_eq!(parsed.middle_click_action, variant);
+        }
     }
 }

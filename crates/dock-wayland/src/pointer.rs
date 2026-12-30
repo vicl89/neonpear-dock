@@ -833,37 +833,63 @@ impl PointerHandler for DockApp {
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_MIDDLE => {
+                    let mut acted = false;
                     if self.physics.is_menu_open() {
                         self.physics.close_menu();
+                        acted = true;
                     }
                     if let Some(idx) = self.physics.icon_at_cursor(&self.config) {
                         if let Some(entry) = self.entries.get(idx) {
                             match &entry.kind {
-                                DockEntryKind::App(app) => {
-                                    if !app.exec.is_empty() {
-                                        self.physics.trigger_bounce(idx, &self.config);
-                                        app.launch();
+                                DockEntryKind::App(app) => match self.config.middle_click_action {
+                                    dock_core::MiddleClickAction::NewInstance => {
+                                        if !app.exec.is_empty() {
+                                            self.physics.trigger_bounce(idx, &self.config);
+                                            app.launch();
+                                            acted = true;
+                                        }
                                     }
-                                }
+                                    dock_core::MiddleClickAction::CloseActiveWindow => {
+                                        if self.window_tracker.close_active_window(app) {
+                                            self.clear_window_preview();
+                                            acted = true;
+                                        }
+                                    }
+                                    dock_core::MiddleClickAction::MinimizeAll => {
+                                        if self.window_tracker.minimize_all_windows(app) > 0 {
+                                            self.clear_window_preview();
+                                            acted = true;
+                                        }
+                                    }
+                                    dock_core::MiddleClickAction::None => {}
+                                },
                                 DockEntryKind::Spacer { .. } => {}
-                                DockEntryKind::Launchpad => dock_core::desktop::open_launchpad(),
+                                DockEntryKind::Launchpad => {
+                                    dock_core::desktop::open_launchpad();
+                                    acted = true;
+                                }
                                 DockEntryKind::Trash { .. } => {
                                     open_trash();
+                                    acted = true;
                                 }
                                 DockEntryKind::MountedDrive(drive) => {
                                     let _ = std::process::Command::new("xdg-open")
                                         .arg(&drive.mount_point)
                                         .spawn();
+                                    acted = true;
                                 }
                                 DockEntryKind::Folder { path } => {
                                     let _ = std::process::Command::new("xdg-open")
                                         .arg(path)
                                         .spawn();
+                                    acted = true;
                                 }
                             }
                         }
                     }
-                    needs_redraw = true;
+                    if acted {
+                        needs_redraw = true;
+                    }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
                     let delta = if vertical.discrete != 0 {

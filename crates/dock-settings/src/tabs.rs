@@ -1,5 +1,5 @@
 use dock_core::i18n_settings::settings_strings;
-use dock_core::{BlurMode, DockPosition, GlassTheme, HideMode, Language};
+use dock_core::{BlurMode, DockPosition, GlassTheme, HideMode, Language, MiddleClickAction};
 use eframe::egui;
 
 use crate::system::detect_connected_monitors;
@@ -364,6 +364,48 @@ impl SettingsApp {
                                     .is_some_and(|m| m.eq_ignore_ascii_case(mon));
                                 if ui.selectable_label(selected, mon).clicked() {
                                     self.config.monitor = Some(mon.clone());
+                                    self.dirty = true;
+                                }
+                            }
+                        });
+                });
+            });
+
+            form_card(&mut cols[0], t.sec_interaction, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(t.middle_click_action);
+                    let action_label = match self.config.middle_click_action {
+                        MiddleClickAction::NewInstance => t.middle_click_new_instance,
+                        MiddleClickAction::CloseActiveWindow => t.middle_click_close_active,
+                        MiddleClickAction::MinimizeAll => t.middle_click_minimize_all,
+                        MiddleClickAction::None => t.middle_click_none,
+                    };
+                    egui::ComboBox::from_id_salt("middle_click_action")
+                        .selected_text(action_label)
+                        .show_ui(ui, |ui| {
+                            for (val, text) in [
+                                (
+                                    MiddleClickAction::NewInstance,
+                                    t.middle_click_new_instance,
+                                ),
+                                (
+                                    MiddleClickAction::CloseActiveWindow,
+                                    t.middle_click_close_active,
+                                ),
+                                (
+                                    MiddleClickAction::MinimizeAll,
+                                    t.middle_click_minimize_all,
+                                ),
+                                (MiddleClickAction::None, t.middle_click_none),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.config.middle_click_action,
+                                        val,
+                                        text,
+                                    )
+                                    .changed()
+                                {
                                     self.dirty = true;
                                 }
                             }
