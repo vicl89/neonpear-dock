@@ -18,6 +18,8 @@ impl PillRect {
 pub struct IconSlot {
     pub x: f32,
     pub y: f32,
+    pub width: f32,
+    pub height: f32,
     pub size: f32,
     pub pressed: bool,
     pub opacity: f32,

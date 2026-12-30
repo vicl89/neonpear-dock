@@ -937,7 +937,7 @@ impl DockRenderer {
         thumbnails: &HashMap<u64, dock_core::preview::PreviewThumbnail>,
         hovered_card: Option<usize>,
         hovered_close: Option<usize>,
-        is_dark: bool,
+        glass: GlassStyle,
     ) {
         let res = [self.config.width as f32, self.config.height as f32];
         self.preview_pipeline.update(
@@ -945,7 +945,7 @@ impl DockRenderer {
             &self.queue,
             res,
             self.scale_factor,
-            is_dark,
+            glass,
             layout,
             thumbnails,
             (hovered_card, hovered_close),
@@ -989,7 +989,7 @@ impl DockRenderer {
 
         for (gpu_icon, slot) in self.gpu_icons.iter().zip(layout.icons.iter()) {
             let icon_uniforms = IconUniforms {
-                rect: [slot.x * s, slot.y * s, slot.size * s, slot.size * s],
+                rect: [slot.x * s, slot.y * s, slot.width * s, slot.height * s],
                 resolution: res,
                 pressed: if slot.pressed { 1.0 } else { 0.0 },
                 opacity: slot.opacity,

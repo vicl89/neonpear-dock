@@ -1052,6 +1052,9 @@ pub fn run_wayland_loop(
                             .window_tracker
                             .set_filter_current_activity(new_config.current_activity_only);
                         state.config = new_config;
+                        if let Some(ref mut wp) = state.window_preview {
+                            wp.dirty = true;
+                        }
                         if let Some(renderer) = state.renderer.as_mut() {
                             renderer.set_text_styles(state.config.tooltip_text, state.config.stack_text);
                         }

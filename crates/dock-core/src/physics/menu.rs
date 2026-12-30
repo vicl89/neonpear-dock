@@ -137,16 +137,26 @@ impl DockPhysics {
                             gap_between(self.items[i].section, self.items[i + 1].section, config);
                     }
                     let item = &self.items[idx];
+                    let cross = if item.is_spacer {
+                        config.icon_size
+                    } else {
+                        item.current_size
+                    };
+                    let bounce = if item.is_spacer {
+                        0.0
+                    } else {
+                        item.bounce.offset_y()
+                    };
                     let edge_x = if is_left {
                         let baseline_x = bottom_gap + config.pill_padding_y + 2.0 - hide_offset_y;
-                        baseline_x + item.current_size + item.bounce.offset_y()
+                        baseline_x + cross + bounce
                     } else {
                         let baseline_x = canvas_width as f32
                             - bottom_gap
                             - config.pill_padding_y
                             - 2.0
                             + hide_offset_y;
-                        baseline_x - item.current_size - item.bounce.offset_y()
+                        baseline_x - cross - bounce
                     };
                     (cursor_y + item.current_size * 0.5, edge_x)
                 }
@@ -201,13 +211,23 @@ impl DockPhysics {
                         gap_between(self.items[i].section, self.items[i + 1].section, config);
                 }
                 let item = &self.items[idx];
+                let cross = if item.is_spacer {
+                    config.icon_size
+                } else {
+                    item.current_size
+                };
+                let bounce = if item.is_spacer {
+                    0.0
+                } else {
+                    item.bounce.offset_y()
+                };
                 let edge_y = if is_top {
                     let baseline_y = bottom_gap + config.pill_padding_y + 2.0 - hide_offset_y;
-                    baseline_y + item.current_size + item.bounce.offset_y()
+                    baseline_y + cross + bounce
                 } else {
                     let baseline_y =
                         canvas_height as f32 - bottom_gap - config.pill_padding_y - 2.0 + hide_offset_y;
-                    baseline_y - item.current_size - item.bounce.offset_y()
+                    baseline_y - cross - bounce
                 };
                 (cursor_x + item.current_size * 0.5, edge_y)
             }

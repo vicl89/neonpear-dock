@@ -5,5 +5,6 @@ Comment=Configuración de apariencia y comportamiento de NeonPear Dock
 Exec=/usr/bin/neonpear-dock-settings
 Icon=NeonPearDock
 Terminal=false
+NoDisplay=true
 Categories=Settings;DesktopSettings;
 StartupWMClass=neonpear-dock-settings

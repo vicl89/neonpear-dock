@@ -358,8 +358,8 @@ impl DockApp {
                 for icon in &layout.icons {
                     min_x = min_x.min(icon.x);
                     min_y = min_y.min(icon.y);
-                    max_x = max_x.max(icon.x + icon.size);
-                    max_y = max_y.max(icon.y + icon.size);
+                    max_x = max_x.max(icon.x + icon.width);
+                    max_y = max_y.max(icon.y + icon.height);
                 }
 
                 if hiding {

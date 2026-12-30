@@ -135,7 +135,7 @@ impl Default for TextStyleConfig {
 }
 
 fn default_window_preview_scale() -> f32 {
-    1.0
+    preview::PREVIEW_SCALE_DEFAULT
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,7 +208,7 @@ impl Default for DockConfig {
             show_tooltips: true,
             show_window_previews: true,
             aero_peek: true,
-            window_preview_scale: 1.0,
+            window_preview_scale: preview::PREVIEW_SCALE_DEFAULT,
             hide_mode: HideMode::DodgeWindows,
             auto_hide_delay_ms: 450,
             middle_click_action: MiddleClickAction::default(),
@@ -275,6 +275,12 @@ impl DockConfig {
         self.bottom_margin = self.bottom_margin.clamp(0, 128);
         self.glass_opacity = self.glass_opacity.clamp(0.0, 1.0);
         self.border_intensity = self.border_intensity.clamp(0.0, 2.0);
+        if !self.window_preview_scale.is_finite() {
+            self.window_preview_scale = preview::PREVIEW_SCALE_DEFAULT;
+        }
+        self.window_preview_scale = self
+            .window_preview_scale
+            .clamp(preview::PREVIEW_SCALE_MIN, preview::PREVIEW_SCALE_MAX);
         self.auto_hide_delay_ms = self.auto_hide_delay_ms.clamp(0, 5000);
         self.max_recent_apps = self.max_recent_apps.clamp(0, 10);
         if self.monitor.as_deref().is_some_and(|m| m.trim().is_empty()) {
@@ -630,5 +636,29 @@ current_desktop_only = true
             assert!(!migrated);
             assert_eq!(parsed.current_activity_only, enabled);
         }
+    }
+
+    #[test]
+    fn window_preview_scale_sanitizes_and_preserves_existing_configs() {
+        let low = DockConfig::from_toml_str("config_version = 1\nwindow_preview_scale = 0.5\n")
+            .expect("parseo válido");
+        assert_eq!(low.window_preview_scale, preview::PREVIEW_SCALE_MIN);
+
+        let high = DockConfig::from_toml_str("config_version = 1\nwindow_preview_scale = 2.5\n")
+            .expect("parseo válido");
+        assert_eq!(high.window_preview_scale, preview::PREVIEW_SCALE_MAX);
+
+        for valid in [1.0_f32, 1.25, 1.5, 1.6] {
+            let raw = format!("config_version = 1\nwindow_preview_scale = {valid}\n");
+            let parsed = DockConfig::from_toml_str(&raw).expect("parseo válido");
+            assert!((parsed.window_preview_scale - valid).abs() < 1e-4);
+        }
+
+        let mut nan_cfg = DockConfig {
+            window_preview_scale: f32::NAN,
+            ..Default::default()
+        };
+        nan_cfg.sanitize();
+        assert_eq!(nan_cfg.window_preview_scale, preview::PREVIEW_SCALE_DEFAULT);
     }
 }

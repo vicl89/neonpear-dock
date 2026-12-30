@@ -186,7 +186,7 @@ impl PreviewPipeline {
         queue: &wgpu::Queue,
         res: [f32; 2],
         scale: f32,
-        is_dark: bool,
+        glass: crate::GlassStyle,
         layout: &PreviewLayout,
         thumbnails: &HashMap<u64, PreviewThumbnail>,
         hover: (Option<usize>, Option<usize>),
@@ -203,7 +203,7 @@ impl PreviewPipeline {
             tex_w,
             tex_h,
             scale,
-            is_dark,
+            glass,
             hover.0,
             hover.1,
             font_system,
@@ -226,7 +226,7 @@ impl PreviewPipeline {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
@@ -493,6 +493,97 @@ fn draw_text(
     });
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PreviewPalette {
+    bg: [u8; 4],
+    border: [u8; 4],
+    card_bg: [u8; 4],
+    card_hover: [u8; 4],
+    thumb_bg: [u8; 4],
+    card_border: [u8; 4],
+    card_active_border: [u8; 4],
+    close_bg_idle: [u8; 4],
+    close_bg_hover: [u8; 4],
+    fg: Color,
+    sub_fg: Color,
+}
+
+impl PreviewPalette {
+    fn channel_u8(v: f32) -> u8 {
+        (v.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    fn from_glass(glass: crate::GlassStyle) -> Self {
+        let is_dark = glass.is_dark.clamp(0.0, 1.0);
+        let auto_r = 0.95 + (0.10 - 0.95) * is_dark;
+        let auto_g = 0.97 + (0.11 - 0.97) * is_dark;
+        let auto_b = 1.00 + (0.14 - 1.00) * is_dark;
+
+        let tint_a = glass.custom_tint[3].clamp(0.0, 1.0);
+        let base_r = auto_r + (glass.custom_tint[0].clamp(0.0, 1.0) - auto_r) * tint_a;
+        let base_g = auto_g + (glass.custom_tint[1].clamp(0.0, 1.0) - auto_g) * tint_a;
+        let base_b = auto_b + (glass.custom_tint[2].clamp(0.0, 1.0) - auto_b) * tint_a;
+        let base_alpha = glass.opacity.clamp(0.0, 1.0);
+
+        let bg = [
+            Self::channel_u8(base_r),
+            Self::channel_u8(base_g),
+            Self::channel_u8(base_b),
+            Self::channel_u8(base_alpha),
+        ];
+
+        let border_strength = glass.border_strength.clamp(0.0, 2.0);
+        let outer_border_a = ((0.55 + (0.22 - 0.55) * is_dark) * border_strength).clamp(0.0, 1.0);
+        let border = [255, 255, 255, Self::channel_u8(outer_border_a)];
+
+        let effective_dark = if tint_a > 0.5 {
+            (0.2126 * base_r + 0.7152 * base_g + 0.0722 * base_b) < 0.55
+        } else {
+            is_dark >= 0.5
+        };
+
+        if effective_dark {
+            Self {
+                bg,
+                border,
+                card_bg: [255, 255, 255, 20],
+                card_hover: [255, 255, 255, 42],
+                thumb_bg: [12, 14, 22, 68],
+                card_border: [
+                    255,
+                    255,
+                    255,
+                    Self::channel_u8((0.14 * border_strength).clamp(0.0, 0.45)),
+                ],
+                card_active_border: [137, 180, 250, 220],
+                close_bg_idle: [255, 255, 255, 38],
+                close_bg_hover: [243, 139, 168, 235],
+                fg: Color::rgba(236, 240, 250, 255),
+                sub_fg: Color::rgba(198, 206, 224, 220),
+            }
+        } else {
+            Self {
+                bg,
+                border,
+                card_bg: [255, 255, 255, 64],
+                card_hover: [255, 255, 255, 118],
+                thumb_bg: [30, 34, 48, 32],
+                card_border: [
+                    30,
+                    34,
+                    48,
+                    Self::channel_u8((0.12 * border_strength).clamp(0.0, 0.40)),
+                ],
+                card_active_border: [30, 102, 245, 215],
+                close_bg_idle: [30, 34, 48, 36],
+                close_bg_hover: [243, 139, 168, 235],
+                fg: Color::rgba(24, 28, 40, 255),
+                sub_fg: Color::rgba(74, 80, 98, 225),
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rasterize_preview(
     layout: &PreviewLayout,
@@ -500,7 +591,7 @@ fn rasterize_preview(
     tex_w: u32,
     tex_h: u32,
     scale: f32,
-    is_dark: bool,
+    glass: crate::GlassStyle,
     hovered_card: Option<usize>,
     hovered_close: Option<usize>,
     font_system: &mut FontSystem,
@@ -508,30 +599,7 @@ fn rasterize_preview(
 ) -> Vec<u8> {
     let mut buf = vec![0u8; (tex_w * tex_h * 4) as usize];
     let [bx, by, _, _] = layout.box_rect;
-
-    let (bg, border, card_bg, card_hover, thumb_bg, card_active_border, fg, sub_fg) = if is_dark {
-        (
-            [30, 30, 46, 232],
-            [205, 214, 244, 48],
-            [49, 50, 68, 210],
-            [69, 71, 90, 235],
-            [24, 24, 37, 220],
-            [137, 180, 250, 220],
-            Color::rgba(205, 214, 244, 255),
-            Color::rgba(166, 173, 200, 210),
-        )
-    } else {
-        (
-            [244, 246, 251, 238],
-            [30, 34, 48, 36],
-            [255, 255, 255, 220],
-            [232, 238, 250, 245],
-            [228, 232, 242, 210],
-            [30, 102, 245, 210],
-            Color::rgba(30, 34, 48, 255),
-            Color::rgba(92, 98, 118, 210),
-        )
-    };
+    let palette = PreviewPalette::from_glass(glass);
 
     fill_rounded_rect(
         &mut buf,
@@ -539,8 +607,8 @@ fn rasterize_preview(
         tex_h,
         [0.5, 0.5, tex_w as f32 - 1.0, tex_h as f32 - 1.0],
         14.0 * scale,
-        bg,
-        Some((border, 1.2 * scale)),
+        palette.bg,
+        (palette.border[3] > 0).then_some((palette.border, 1.2 * scale)),
     );
 
     for (i, card) in layout.cards.iter().enumerate() {
@@ -550,11 +618,17 @@ fn rasterize_preview(
         let rh = card.rect[3] * scale;
 
         let is_hovered = hovered_card == Some(i) || hovered_close == Some(i);
-        let fill = if is_hovered { card_hover } else { card_bg };
-        let c_border = if card.active {
-            Some((card_active_border, 1.5 * scale))
+        let fill = if is_hovered {
+            palette.card_hover
         } else {
-            Some((border, 1.0 * scale))
+            palette.card_bg
+        };
+        let c_border = if card.active {
+            Some((palette.card_active_border, 1.5 * scale))
+        } else if palette.card_border[3] > 0 {
+            Some((palette.card_border, 1.0 * scale))
+        } else {
+            None
         };
 
         fill_rounded_rect(&mut buf, tex_w, tex_h, [rx, ry, rw, rh], 9.0 * scale, fill, c_border);
@@ -582,11 +656,9 @@ fn rasterize_preview(
         let close_y = (card.close_rect[1] - by) * scale;
         let close_s = card.close_rect[2] * scale;
         let close_bg = if hovered_close == Some(i) {
-            [243, 139, 168, 235]
-        } else if is_dark {
-            [88, 91, 112, 140]
+            palette.close_bg_hover
         } else {
-            [200, 206, 220, 170]
+            palette.close_bg_idle
         };
         fill_circle(
             &mut buf,
@@ -600,7 +672,7 @@ fn rasterize_preview(
         let x_color = if hovered_close == Some(i) {
             Color::rgba(30, 30, 46, 255)
         } else {
-            fg
+            palette.fg
         };
         draw_text(
             &mut buf,
@@ -631,7 +703,7 @@ fn rasterize_preview(
             (rw - close_s - 32.0 * scale, 18.0 * scale),
             11.5 * scale,
             if card.active { Weight::SEMIBOLD } else { Weight::NORMAL },
-            fg,
+            palette.fg,
             font_system,
             swash_cache,
         );
@@ -647,8 +719,8 @@ fn rasterize_preview(
             tex_h,
             [tx, ty, tw, th],
             6.0 * scale,
-            thumb_bg,
-            Some((border, 0.8 * scale)),
+            palette.thumb_bg,
+            (palette.card_border[3] > 0).then_some((palette.card_border, 0.8 * scale)),
         );
 
         if let Some(thumb) = thumbnails.get(&card.window_id) {
@@ -668,7 +740,7 @@ fn rasterize_preview(
                 (tw - 20.0 * scale, 20.0 * scale),
                 11.0 * scale,
                 Weight::NORMAL,
-                sub_fg,
+                palette.sub_fg,
                 font_system,
                 swash_cache,
             );
@@ -676,4 +748,42 @@ fn rasterize_preview(
     }
 
     buf
+}
+
+#[cfg(test)]
+mod preview_palette_tests {
+    use super::*;
+    use crate::GlassStyle;
+
+    #[test]
+    fn palette_matches_dock_pill_rgb_and_opacity_for_dark_light_and_custom() {
+        let dark = PreviewPalette::from_glass(GlassStyle {
+            is_dark: 1.0,
+            opacity: 0.50,
+            border_strength: 1.0,
+            custom_tint: [0.0, 0.0, 0.0, 0.0],
+        });
+        assert_eq!(dark.bg, [26, 28, 36, 128]);
+        assert!(dark.border[3] > 0);
+        assert!(dark.card_bg[3] < 64);
+
+        let light = PreviewPalette::from_glass(GlassStyle {
+            is_dark: 0.0,
+            opacity: 0.35,
+            border_strength: 1.0,
+            custom_tint: [0.0, 0.0, 0.0, 0.0],
+        });
+        assert_eq!(light.bg, [242, 247, 255, 89]);
+        assert!(light.border[3] > dark.border[3]);
+
+        let custom = PreviewPalette::from_glass(GlassStyle {
+            is_dark: 1.0,
+            opacity: 0.60,
+            border_strength: 0.0,
+            custom_tint: [0.2, 0.4, 0.8, 1.0],
+        });
+        assert_eq!(custom.bg, [51, 102, 204, 153]);
+        assert_eq!(custom.border[3], 0);
+        assert_eq!(custom.card_border[3], 0);
+    }
 }

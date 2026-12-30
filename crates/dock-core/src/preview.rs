@@ -1,7 +1,10 @@
 use crate::DockPosition;
 
-pub const PREVIEW_CARD_W: f32 = 210.0;
-pub const PREVIEW_CARD_H: f32 = 156.0;
+pub const PREVIEW_CARD_W: f32 = 252.0;
+pub const PREVIEW_CARD_H: f32 = 187.0;
+pub const PREVIEW_SCALE_MIN: f32 = 1.0;
+pub const PREVIEW_SCALE_MAX: f32 = 1.6;
+pub const PREVIEW_SCALE_DEFAULT: f32 = 1.0;
 pub const PREVIEW_CARD_GAP: f32 = 10.0;
 pub const PREVIEW_PAD: f32 = 10.0;
 pub const PREVIEW_GAP_FROM_PILL: f32 = 10.0;
@@ -70,7 +73,11 @@ impl PreviewLayout {
         let ch = canvas_size.1 as f32;
         let visible = windows.len().min(6);
         let vertical_stack = position.is_vertical();
-        let ps = preview_scale.clamp(1.0, 1.5);
+        let ps = if preview_scale.is_finite() {
+            preview_scale.clamp(PREVIEW_SCALE_MIN, PREVIEW_SCALE_MAX)
+        } else {
+            PREVIEW_SCALE_DEFAULT
+        };
         let scaled_card_w = (PREVIEW_CARD_W * ps).round();
         let scaled_card_h = (PREVIEW_CARD_H * ps).round();
 
@@ -347,7 +354,7 @@ mod preview_layout_tests {
     }
 
     #[test]
-    fn compute_scales_cards_and_thumbnails_between_100_and_150_percent() {
+    fn compute_uses_larger_default_base_and_scales_up_to_160_percent() {
         let windows = sample_windows(1);
         let base = PreviewLayout::compute(
             "App".to_string(),
@@ -356,9 +363,12 @@ mod preview_layout_tests {
             [440.0, 900.0, 400.0, 64.0],
             (1920, 1080),
             DockPosition::Bottom,
-            1.0,
+            PREVIEW_SCALE_DEFAULT,
         )
         .unwrap();
+        assert_eq!(base.cards[0].rect[2], 252.0);
+        assert_eq!(base.cards[0].rect[3], 187.0);
+
         let big = PreviewLayout::compute(
             "App".to_string(),
             &windows,
@@ -366,11 +376,38 @@ mod preview_layout_tests {
             [440.0, 900.0, 400.0, 64.0],
             (1920, 1080),
             DockPosition::Bottom,
-            1.5,
+            PREVIEW_SCALE_MAX,
         )
         .unwrap();
-        assert!(big.cards[0].rect[2] > base.cards[0].rect[2] * 1.45);
-        assert!(big.cards[0].rect[3] > base.cards[0].rect[3] * 1.45);
+        assert!(big.cards[0].rect[2] > base.cards[0].rect[2] * 1.55);
+        assert!(big.cards[0].rect[3] > base.cards[0].rect[3] * 1.55);
         assert!(big.cards[0].thumb_rect[3] > base.cards[0].thumb_rect[3]);
+
+        // Valores fuera de rango o NaN se acotan con seguridad
+        let clamped = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            640.0,
+            [440.0, 900.0, 400.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+            3.0,
+        )
+        .unwrap();
+        assert_eq!(clamped.cards[0].rect[2], big.cards[0].rect[2]);
+        assert_eq!(clamped.cards[0].rect[3], big.cards[0].rect[3]);
+
+        let nan_fallback = PreviewLayout::compute(
+            "App".to_string(),
+            &windows,
+            640.0,
+            [440.0, 900.0, 400.0, 64.0],
+            (1920, 1080),
+            DockPosition::Bottom,
+            f32::NAN,
+        )
+        .unwrap();
+        assert_eq!(nan_fallback.cards[0].rect[2], base.cards[0].rect[2]);
+        assert_eq!(nan_fallback.cards[0].rect[3], base.cards[0].rect[3]);
     }
 }

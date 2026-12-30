@@ -8,16 +8,20 @@ pub use types::{
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
-use crate::desktop::{DockEntry, DockSection};
+use crate::desktop::{DockEntry, DockEntryKind, DockSection};
 use crate::menu::ContextMenuItem;
 use crate::DockConfig;
-use layout::{gap_between, gap_presence_weight, current_content_width, item_visual_centers, resting_pill_width};
+use layout::{
+    current_content_width, gap_between, gap_presence_weight, item_rest_extent, item_visual_centers,
+    resting_pill_width,
+};
 
 const BOUNCE_AMPLITUDE: f32 = 22.0;
 const BOUNCE_CYCLE_SECS: f32 = 0.56;
 const BOUNCE_MAX_SECS: f32 = 6.0;
 const DOT_RADIUS: f32 = 2.0;
 const DIVIDER_WIDTH: f32 = 1.5;
+pub const SPACER_SLOT_RATIO: f32 = 0.5;
 const TOOLTIP_HEADROOM: f32 = 44.0;
 const TOOLTIP_GAP: f32 = 8.0;
 
@@ -47,6 +51,7 @@ struct ItemPhysics {
     key: String,
     label: String,
     section: DockSection,
+    is_spacer: bool,
     current_size: f32,
     running: bool,
     minimized: bool,
@@ -102,25 +107,29 @@ impl DockPhysics {
     pub fn new(entries: &[DockEntry], config: &DockConfig) -> Self {
         let items: Vec<ItemPhysics> = entries
             .iter()
-            .map(|e| ItemPhysics {
-                key: e.key.clone(),
-                label: e.label.clone(),
-                section: e.section,
-                current_size: config.icon_size,
-                running: false,
-                minimized: false,
-                demands_attention: false,
-                icon_opacity: 1.0,
-                dot_opacity: 0.0,
-                badge_count: 0,
-                badge_opacity: 0.0,
-                progress_target: 0.0,
-                progress_visible: false,
-                progress_current: 0.0,
-                progress_opacity: 0.0,
-                presence: 1.0,
-                slide_offset: 0.0,
-                bounce: BounceState::default(),
+            .map(|e| {
+                let is_spacer = matches!(e.kind, DockEntryKind::Spacer { .. });
+                ItemPhysics {
+                    key: e.key.clone(),
+                    label: e.label.clone(),
+                    section: e.section,
+                    is_spacer,
+                    current_size: item_rest_extent(is_spacer, config),
+                    running: false,
+                    minimized: false,
+                    demands_attention: false,
+                    icon_opacity: 1.0,
+                    dot_opacity: 0.0,
+                    badge_count: 0,
+                    badge_opacity: 0.0,
+                    progress_target: 0.0,
+                    progress_visible: false,
+                    progress_current: 0.0,
+                    progress_opacity: 0.0,
+                    presence: 1.0,
+                    slide_offset: 0.0,
+                    bounce: BounceState::default(),
+                }
             })
             .collect();
 
@@ -226,8 +235,9 @@ impl DockPhysics {
 
         let mut rest_centers = Vec::with_capacity(n);
         for i in 0..n {
-            rest_centers.push(rx + config.icon_size * 0.5);
-            rx += config.icon_size;
+            let extent = item_rest_extent(self.items[i].is_spacer, config);
+            rest_centers.push(rx + extent * 0.5);
+            rx += extent;
             if i + 1 < n {
                 rx += gap_between(self.items[i].section, self.items[i + 1].section, config);
             }
@@ -258,7 +268,11 @@ impl DockPhysics {
         let config = _eff_cfg.as_ref();
         let unchanged = self.items.len() == entries.len()
             && self.items.iter().zip(entries.iter()).all(|(old, new)| {
-                old.key == new.key && old.section == new.section && old.label == new.label
+                let new_spacer = matches!(new.kind, DockEntryKind::Spacer { .. });
+                old.key == new.key
+                    && old.section == new.section
+                    && old.label == new.label
+                    && old.is_spacer == new_spacer
             });
         if unchanged {
             return false;
@@ -279,16 +293,22 @@ impl DockPhysics {
 
         let mut rebuilt = Vec::with_capacity(entries.len());
         for entry in entries {
+            let is_spacer = matches!(entry.kind, DockEntryKind::Spacer { .. });
             if let Some(mut old) = existing.remove(&entry.key) {
                 old.section = entry.section;
                 old.label = entry.label.clone();
+                if old.is_spacer != is_spacer {
+                    old.is_spacer = is_spacer;
+                    old.current_size = item_rest_extent(is_spacer, config);
+                }
                 rebuilt.push(old);
             } else {
                 rebuilt.push(ItemPhysics {
                     key: entry.key.clone(),
                     label: entry.label.clone(),
                     section: entry.section,
-                    current_size: config.icon_size,
+                    is_spacer,
+                    current_size: item_rest_extent(is_spacer, config),
                     running: false,
                     minimized: false,
                     demands_attention: false,
@@ -635,7 +655,8 @@ impl DockPhysics {
         let mut rest_centers = Vec::with_capacity(n);
         let mut rx = rest_start_x;
         for i in 0..n {
-            let slot_w = config.icon_size * self.items[i].presence;
+            let slot_w =
+                item_rest_extent(self.items[i].is_spacer, config) * self.items[i].presence;
             rest_centers.push(rx + slot_w * 0.5);
             rx += slot_w;
             if i + 1 < n {
@@ -644,18 +665,22 @@ impl DockPhysics {
             }
         }
 
-        // 1. Ampliación gaussiana de iconos (congelada mientras el menú contextual está abierto)
+        // 1. Ampliación gaussiana de iconos (congelada mientras el menú contextual está abierto;
+        //    los espaciadores conservan su ranura compacta 0.5× sin magnificarse)
         let menu_open = self.is_menu_open();
         for (i, item) in self.items.iter_mut().enumerate() {
-            let target = if menu_open {
-                item.current_size.max(config.icon_size)
+            let rest = item_rest_extent(item.is_spacer, config);
+            let target = if item.is_spacer {
+                rest
+            } else if menu_open {
+                item.current_size.max(rest)
             } else {
                 match active_cursor_x {
                     Some(cx) if max_delta > 0.0 => {
                         let dist = cx - rest_centers[i];
                         config.icon_size + max_delta * (-(dist * dist) / two_sigma_sq).exp()
                     }
-                    _ => config.icon_size,
+                    _ => rest,
                 }
             };
 
@@ -774,7 +799,7 @@ impl DockPhysics {
             self.hovered_index.filter(|&i| {
                 self.items
                     .get(i)
-                    .is_some_and(|it| !it.bounce.is_animating())
+                    .is_some_and(|it| !it.is_spacer && !it.bounce.is_animating())
             })
         } else {
             None

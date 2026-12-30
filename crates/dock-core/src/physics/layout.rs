@@ -17,9 +17,9 @@ impl DockPhysics {
         let layout = self.compute_frame(config);
         layout.icons.iter().enumerate().find_map(|(i, icon)| {
             let hit = cx >= icon.x
-                && cx <= icon.x + icon.size
+                && cx <= icon.x + icon.width
                 && cy >= icon.y
-                && cy <= icon.y + icon.size;
+                && cy <= icon.y + icon.height;
             hit.then_some(i)
         })
     }
@@ -35,10 +35,11 @@ impl DockPhysics {
             return false;
         };
         let layout = self.compute_frame(config);
+        let main_pad = ((divider_gap(config) - DIVIDER_WIDTH) * 0.5 - 0.5).clamp(2.0, 6.0);
         let (pad_x, pad_y) = if config.position.is_vertical() {
-            (4.0, 6.0)
+            (4.0, main_pad)
         } else {
-            (6.0, 4.0)
+            (main_pad, 4.0)
         };
         layout.dividers.iter().any(|d| {
             cx >= d.x - pad_x
@@ -200,38 +201,49 @@ impl DockPhysics {
 
             for (i, item) in self.items.iter().enumerate() {
                 let is_dragged_out = self.dragged_out_key.as_deref() == Some(item.key.as_str());
-                let size = item.current_size * item.presence;
+                let main_size = item.current_size * item.presence;
+                let cross_size = if item.is_spacer {
+                    config.icon_size
+                } else {
+                    main_size
+                };
                 let vis_alpha = if is_dragged_out { 0.0 } else { item.presence };
-                let bounce_x = item.bounce.offset_y();
+                let bounce_x = if item.is_spacer {
+                    0.0
+                } else {
+                    item.bounce.offset_y()
+                };
                 let draw_y = cursor_y + item.slide_offset;
 
                 let icon_x = if is_left {
                     baseline_x + bounce_x
                 } else {
-                    baseline_x - size - bounce_x
+                    baseline_x - cross_size - bounce_x
                 };
                 icons.push(IconSlot {
                     x: icon_x,
                     y: draw_y,
-                    size,
-                    pressed: self.pressed_index == Some(i),
+                    width: cross_size,
+                    height: main_size,
+                    size: main_size,
+                    pressed: !item.is_spacer && self.pressed_index == Some(i),
                     opacity: item.icon_opacity * vis_alpha,
                 });
 
-                if item.dot_opacity * vis_alpha > 0.005 {
+                if !item.is_spacer && item.dot_opacity * vis_alpha > 0.005 {
                     dots.push(DotSlot {
                         x: dot_x,
-                        y: draw_y + size * 0.5,
+                        y: draw_y + main_size * 0.5,
                         radius: DOT_RADIUS,
                         opacity: item.dot_opacity * vis_alpha,
                     });
                 }
 
-                if item.badge_opacity * vis_alpha > 0.005 && item.badge_count > 0 {
-                    let badge_scale = (size / config.icon_size.max(1.0)).clamp(0.75, 2.0);
+                if !item.is_spacer && item.badge_opacity * vis_alpha > 0.005 && item.badge_count > 0 {
+                    let badge_scale = (main_size / config.icon_size.max(1.0)).clamp(0.75, 2.0);
                     badges.push(BadgeSlot {
-                        x: icon_x + size * 0.84,
-                        y: draw_y + size * 0.14,
+                        x: icon_x + cross_size * 0.84,
+                        y: draw_y + main_size * 0.14,
                         scale: badge_scale,
                         count: item.badge_count,
                         opacity: item.badge_opacity * vis_alpha,
@@ -239,17 +251,17 @@ impl DockPhysics {
                 }
 
                 let prog_opacity = item.progress_opacity * vis_alpha;
-                if prog_opacity > 0.005 && size >= 8.0 {
+                if !item.is_spacer && prog_opacity > 0.005 && main_size >= 8.0 {
                     progress_bars.push(progress_slot_for_icon(
                         icon_x,
                         draw_y,
-                        size,
+                        main_size,
                         item.progress_current,
                         prog_opacity,
                     ));
                 }
 
-                cursor_y += size;
+                cursor_y += main_size;
 
                 if i + 1 < n {
                     let next_sec = self.items[i + 1].section;
@@ -339,38 +351,49 @@ impl DockPhysics {
 
         for (i, item) in self.items.iter().enumerate() {
             let is_dragged_out = self.dragged_out_key.as_deref() == Some(item.key.as_str());
-            let size = item.current_size * item.presence;
+            let main_size = item.current_size * item.presence;
+            let cross_size = if item.is_spacer {
+                config.icon_size
+            } else {
+                main_size
+            };
             let vis_alpha = if is_dragged_out { 0.0 } else { item.presence };
-            let bounce_y = item.bounce.offset_y();
+            let bounce_y = if item.is_spacer {
+                0.0
+            } else {
+                item.bounce.offset_y()
+            };
             let draw_x = cursor_x + item.slide_offset;
 
             let icon_y = if is_top {
                 baseline_y + bounce_y
             } else {
-                baseline_y - size - bounce_y
+                baseline_y - cross_size - bounce_y
             };
             icons.push(IconSlot {
                 x: draw_x,
                 y: icon_y,
-                size,
-                pressed: self.pressed_index == Some(i),
+                width: main_size,
+                height: cross_size,
+                size: main_size,
+                pressed: !item.is_spacer && self.pressed_index == Some(i),
                 opacity: item.icon_opacity * vis_alpha,
             });
 
-            if item.dot_opacity * vis_alpha > 0.005 {
+            if !item.is_spacer && item.dot_opacity * vis_alpha > 0.005 {
                 dots.push(DotSlot {
-                    x: draw_x + size * 0.5,
+                    x: draw_x + main_size * 0.5,
                     y: dot_y,
                     radius: DOT_RADIUS,
                     opacity: item.dot_opacity * vis_alpha,
                 });
             }
 
-            if item.badge_opacity * vis_alpha > 0.005 && item.badge_count > 0 {
-                let badge_scale = (size / config.icon_size.max(1.0)).clamp(0.75, 2.0);
+            if !item.is_spacer && item.badge_opacity * vis_alpha > 0.005 && item.badge_count > 0 {
+                let badge_scale = (main_size / config.icon_size.max(1.0)).clamp(0.75, 2.0);
                 badges.push(BadgeSlot {
-                    x: draw_x + size * 0.84,
-                    y: icon_y + size * 0.14,
+                    x: draw_x + main_size * 0.84,
+                    y: icon_y + cross_size * 0.14,
                     scale: badge_scale,
                     count: item.badge_count,
                     opacity: item.badge_opacity * vis_alpha,
@@ -378,17 +401,17 @@ impl DockPhysics {
             }
 
             let prog_opacity = item.progress_opacity * vis_alpha;
-            if prog_opacity > 0.005 && size >= 8.0 {
+            if !item.is_spacer && prog_opacity > 0.005 && main_size >= 8.0 {
                 progress_bars.push(progress_slot_for_icon(
                     draw_x,
                     icon_y,
-                    size,
+                    main_size,
                     item.progress_current,
                     prog_opacity,
                 ));
             }
 
-            cursor_x += size;
+            cursor_x += main_size;
 
             if i + 1 < n {
                 let next_sec = self.items[i + 1].section;
@@ -505,8 +528,18 @@ impl DockPhysics {
     }
 }
 
+pub(super) fn item_rest_extent(is_spacer: bool, config: &DockConfig) -> f32 {
+    if is_spacer {
+        config.icon_size * SPACER_SLOT_RATIO
+    } else {
+        config.icon_size
+    }
+}
+
 pub(super) fn divider_gap(config: &DockConfig) -> f32 {
-    (config.icon_spacing * 2.0 + 6.0).max(18.0)
+    let preferred = (config.icon_spacing * 2.0 + 6.0).max(18.0);
+    let max_gap = (config.icon_size * SPACER_SLOT_RATIO).max(DIVIDER_WIDTH + 4.0);
+    preferred.min(max_gap)
 }
 
 pub(super) fn gap_between(a: DockSection, b: DockSection, config: &DockConfig) -> f32 {
@@ -568,7 +601,10 @@ pub(super) fn resting_pill_width(items: &[ItemPhysics], config: &DockConfig) -> 
     if items.is_empty() {
         return config.pill_padding_x * 2.0 + config.icon_size;
     }
-    let mut total = items.len() as f32 * config.icon_size;
+    let mut total: f32 = items
+        .iter()
+        .map(|it| item_rest_extent(it.is_spacer, config))
+        .sum();
     for i in 0..items.len().saturating_sub(1) {
         total += gap_between(items[i].section, items[i + 1].section, config);
     }

@@ -1,10 +1,27 @@
 use super::*;
+use crate::desktop::{DesktopApp, DockSection};
 use crate::DockPosition;
 use crate::menu::{build_dock_quick_menu, layout_item_rects, measure_menu};
 
+fn sample_app_entry(id: &str, section: DockSection) -> DockEntry {
+    DockEntry::from_app(
+        DesktopApp {
+            id: id.to_string(),
+            name: id.to_string(),
+            exec: id.to_string(),
+            exec_binary: Some(id.to_string()),
+            startup_wm_class: None,
+            icon_name: id.to_string(),
+            icon_path: None,
+            actions: Vec::new(),
+        },
+        section,
+    )
+}
+
 fn sample_entries(count: usize) -> Vec<DockEntry> {
     (0..count)
-        .map(|i| DockEntry::spacer(format!("item-{i}")))
+        .map(|i| sample_app_entry(&format!("item-{i}"), DockSection::Pinned))
         .collect()
 }
 
@@ -339,6 +356,129 @@ fn progress_bar_geometry_sits_at_icon_base_and_coexists_with_badges_in_all_posit
             "en {pos:?} el badge superior (y={}) no debe solaparse con la barra inferior (y={})",
             badge.y,
             bar.y
+        );
+    }
+}
+
+#[test]
+fn spacer_uses_half_icon_slot_does_not_magnify_and_hit_tests_in_all_positions() {
+    let entries = vec![
+        sample_app_entry("app-a", DockSection::Pinned),
+        DockEntry::spacer("__spacer__:1".to_string()),
+        sample_app_entry("app-b", DockSection::Pinned),
+    ];
+
+    for pos in [
+        DockPosition::Bottom,
+        DockPosition::Top,
+        DockPosition::Left,
+        DockPosition::Right,
+    ] {
+        let cfg = DockConfig {
+            position: pos,
+            icon_size: 48.0,
+            max_icon_size: 76.0,
+            magnification_enabled: true,
+            ..Default::default()
+        };
+        let mut physics = DockPhysics::new(&entries, &cfg);
+        let frame = physics.compute_frame(&cfg);
+        assert_eq!(frame.icons.len(), 3);
+        // El espaciador de usuario se mantiene en blanco (sin emitir DividerSlot)
+        assert!(frame.dividers.is_empty());
+
+        let spacer = &frame.icons[1];
+        let expected_half = cfg.icon_size * SPACER_SLOT_RATIO;
+        if pos.is_vertical() {
+            assert!((spacer.height - expected_half).abs() < 1e-3);
+            assert!((spacer.width - cfg.icon_size).abs() < 1e-3);
+        } else {
+            assert!((spacer.width - expected_half).abs() < 1e-3);
+            assert!((spacer.height - cfg.icon_size).abs() < 1e-3);
+        }
+
+        // Hit-test exacto sobre el espaciador y sobre el ícono contiguo sin solaparse
+        let scx = spacer.x + spacer.width * 0.5;
+        let scy = spacer.y + spacer.height * 0.5;
+        physics.set_cursor(Some((scx, scy)));
+        assert_eq!(physics.icon_at_cursor(&cfg), Some(1));
+
+        // La magnificación sobre el espaciador no infla su ranura de 0.5×
+        for _ in 0..40 {
+            physics.step(0.016, &cfg);
+        }
+        let mag = physics.compute_frame(&cfg);
+        let spacer_after = &mag.icons[1];
+        let main_after = if pos.is_vertical() {
+            spacer_after.height
+        } else {
+            spacer_after.width
+        };
+        assert!(
+            (main_after - expected_half).abs() < 0.05,
+            "en {pos:?} el espaciador no debe magnificarse (esperado={expected_half}, actual={main_after})"
+        );
+
+        let app_b = &mag.icons[2];
+        physics.set_cursor(Some((app_b.x + app_b.width * 0.5, app_b.y + app_b.height * 0.5)));
+        assert_eq!(physics.icon_at_cursor(&cfg), Some(2));
+    }
+}
+
+#[test]
+fn section_divider_gap_is_capped_at_half_icon_and_line_stays_centered() {
+    let entries = vec![
+        sample_app_entry("pinned-a", DockSection::Pinned),
+        sample_app_entry("util-trash", DockSection::Utility),
+    ];
+
+    for pos in [
+        DockPosition::Bottom,
+        DockPosition::Top,
+        DockPosition::Left,
+        DockPosition::Right,
+    ] {
+        // Espaciado grande para forzar el acotamiento al 50 % del tamaño de ícono
+        let cfg = DockConfig {
+            position: pos,
+            icon_size: 48.0,
+            icon_spacing: 24.0,
+            ..Default::default()
+        };
+        let mut physics = DockPhysics::new(&entries, &cfg);
+        let frame = physics.compute_frame(&cfg);
+        assert_eq!(frame.dividers.len(), 1);
+
+        let a = &frame.icons[0];
+        let b = &frame.icons[1];
+        let d = &frame.dividers[0];
+        let max_gap = cfg.icon_size * SPACER_SLOT_RATIO;
+
+        if pos.is_vertical() {
+            let actual_gap = b.y - (a.y + a.height);
+            assert!(
+                actual_gap <= max_gap + 1e-3,
+                "en {pos:?} divider_gap ({actual_gap}) supera 0.5× icon_size ({max_gap})"
+            );
+            let gap_center = (a.y + a.height) + actual_gap * 0.5;
+            let div_center = d.y + d.height * 0.5;
+            assert!((gap_center - div_center).abs() < 0.05);
+            physics.set_cursor(Some((d.x + d.width * 0.5, div_center)));
+        } else {
+            let actual_gap = b.x - (a.x + a.width);
+            assert!(
+                actual_gap <= max_gap + 1e-3,
+                "en {pos:?} divider_gap ({actual_gap}) supera 0.5× icon_size ({max_gap})"
+            );
+            let gap_center = (a.x + a.width) + actual_gap * 0.5;
+            let div_center = d.x + d.width * 0.5;
+            assert!((gap_center - div_center).abs() < 0.05);
+            physics.set_cursor(Some((div_center, d.y + d.height * 0.5)));
+        }
+
+        assert!(
+            physics.divider_at_cursor(&cfg),
+            "en {pos:?} divider_at_cursor debe detectar el separador centrado"
         );
     }
 }

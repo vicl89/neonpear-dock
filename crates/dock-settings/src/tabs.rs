@@ -441,16 +441,23 @@ impl SettingsApp {
                         }
                         ui.add_space(4.0);
                         ui.label(t.window_preview_scale);
-                        let mut pct = (self.config.window_preview_scale.clamp(1.0, 1.5) * 100.0).round();
+                        let min_scale = dock_core::preview::PREVIEW_SCALE_MIN;
+                        let max_scale = dock_core::preview::PREVIEW_SCALE_MAX;
+                        let min_pct = (min_scale * 100.0).round();
+                        let max_pct = (max_scale * 100.0).round();
+                        let mut pct =
+                            (self.config.window_preview_scale.clamp(min_scale, max_scale) * 100.0)
+                                .round();
                         if ui
                             .add(
-                                egui::Slider::new(&mut pct, 100.0..=150.0)
+                                egui::Slider::new(&mut pct, min_pct..=max_pct)
                                     .step_by(5.0)
                                     .suffix("%"),
                             )
                             .changed()
                         {
-                            self.config.window_preview_scale = (pct / 100.0).clamp(1.0, 1.5);
+                            self.config.window_preview_scale =
+                                (pct / 100.0).clamp(min_scale, max_scale);
                             self.dirty = true;
                         }
                     });

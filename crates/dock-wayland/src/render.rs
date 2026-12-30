@@ -95,9 +95,16 @@ impl DockApp {
             hovered_close: None,
             dirty: true,
         });
-        let cap_scale = self.config.window_preview_scale.clamp(1.0, 1.5) * self.scale_factor.max(1.0);
-        let cap_w = (384.0 * cap_scale).round().clamp(384.0, 960.0) as u32;
-        let cap_h = (240.0 * cap_scale).round().clamp(240.0, 600.0) as u32;
+        let cap_scale = self
+            .config
+            .window_preview_scale
+            .clamp(
+                dock_core::preview::PREVIEW_SCALE_MIN,
+                dock_core::preview::PREVIEW_SCALE_MAX,
+            )
+            * self.scale_factor.max(1.0);
+        let cap_w = (460.0 * cap_scale).round().clamp(460.0, 1280.0) as u32;
+        let cap_h = (288.0 * cap_scale).round().clamp(288.0, 800.0) as u32;
         screenshot::request_window_thumbnails(targets, cap_w, cap_h, self.event_tx.clone());
         true
     }
@@ -254,10 +261,11 @@ impl DockApp {
                 .icons
                 .iter()
                 .map(|slot| {
-                    let s = slot.size.round().max(1.0) as u32;
-                    let x = (slot.x - slot.size * 0.5).round().max(0.0) as u32;
-                    let y = (slot.y - slot.size * 0.5).round().max(0.0) as u32;
-                    (x, y, s, s)
+                    let w = slot.width.round().max(1.0) as u32;
+                    let h = slot.height.round().max(1.0) as u32;
+                    let x = (slot.x - slot.width * 0.5).round().max(0.0) as u32;
+                    let y = (slot.y - slot.height * 0.5).round().max(0.0) as u32;
+                    (x, y, w, h)
                 })
                 .collect();
             self.window_tracker.sync_minimized_geometries(
@@ -265,6 +273,48 @@ impl DockApp {
                 &self.entries,
                 &icon_rects,
             );
+        }
+
+        // Actualizar layout de vista previa antes de calcular regiones de blur y de entrada
+        if let Some(ref mut wp) = self.window_preview {
+            if !self.config.show_window_previews
+                || self.physics.is_menu_open()
+                || self.fan_stack.is_some()
+            {
+                self.window_preview = None;
+            } else if let Some(slot) = layout.icons.get(wp.entry_idx) {
+                let anchor_axis = if self.config.position.is_vertical() {
+                    slot.y + slot.height * 0.5
+                } else {
+                    slot.x + slot.width * 0.5
+                };
+                let pill_rect = [
+                    layout.pill.x,
+                    layout.pill.y,
+                    layout.pill.width,
+                    layout.pill.height,
+                ];
+                let computed = dock_core::preview::PreviewLayout::compute(
+                    wp.app_name.clone(),
+                    &wp.windows,
+                    anchor_axis,
+                    pill_rect,
+                    (layout.canvas_width, layout.canvas_height),
+                    self.config.position,
+                    self.config.window_preview_scale,
+                );
+                if let Some(pl) = computed {
+                    let prev_rect = wp.layout.as_ref().map(|prev| prev.box_rect);
+                    if prev_rect != Some(pl.box_rect) || theme_anim {
+                        wp.dirty = true;
+                    }
+                    wp.layout = Some(pl);
+                } else {
+                    self.window_preview = None;
+                }
+            } else {
+                self.window_preview = None;
+            }
         }
 
         let stack_blur_rect = self.fan_stack.as_ref().and_then(|fs| {
@@ -277,12 +327,21 @@ impl DockApp {
                 StackLayout::Fan(_) => None,
             }
         });
+        let preview_blur_rect = self
+            .window_preview
+            .as_ref()
+            .and_then(|wp| wp.layout.as_ref())
+            .map(|pl| {
+                let [bx, by, bw, bh] = pl.box_rect;
+                (bx, by, bw, bh, 14.0)
+            });
         self.blur.update_regions(
             &self.compositor_state,
             &layout.pill,
             self.config.corner_radius,
             layout.menu.as_ref(),
             stack_blur_rect,
+            preview_blur_rect,
             layout.canvas_height,
         );
         self.update_input_region(&layout);
@@ -451,51 +510,18 @@ impl DockApp {
             }
 
             if let Some(ref mut wp) = self.window_preview {
-                if !self.config.show_window_previews
-                    || self.physics.is_menu_open()
-                    || self.fan_stack.is_some()
-                {
-                    self.window_preview = None;
-                    renderer.clear_window_preview();
-                } else if let Some(slot) = layout.icons.get(wp.entry_idx) {
-                    let anchor_axis = if self.config.position.is_vertical() {
-                        slot.y + slot.size * 0.5
-                    } else {
-                        slot.x + slot.size * 0.5
-                    };
-                    let pill_rect = [
-                        layout.pill.x,
-                        layout.pill.y,
-                        layout.pill.width,
-                        layout.pill.height,
-                    ];
-                    let computed = dock_core::preview::PreviewLayout::compute(
-                        wp.app_name.clone(),
-                        &wp.windows,
-                        anchor_axis,
-                        pill_rect,
-                        (layout.canvas_width, layout.canvas_height),
-                        self.config.position,
-                        self.config.window_preview_scale,
-                    );
-                    if let Some(pl) = computed {
-                        if wp.dirty || wp.layout.is_none() {
-                            renderer.set_window_preview(
-                                &pl,
-                                &wp.thumbnails,
-                                wp.hovered_card,
-                                wp.hovered_close,
-                                glass_style.is_dark >= 0.5,
-                            );
-                            wp.dirty = false;
-                        }
-                        wp.layout = Some(pl);
-                    } else {
-                        self.window_preview = None;
-                        renderer.clear_window_preview();
+                if let Some(ref pl) = wp.layout {
+                    if wp.dirty {
+                        renderer.set_window_preview(
+                            pl,
+                            &wp.thumbnails,
+                            wp.hovered_card,
+                            wp.hovered_close,
+                            glass_style,
+                        );
+                        wp.dirty = false;
                     }
                 } else {
-                    self.window_preview = None;
                     renderer.clear_window_preview();
                 }
             } else {

@@ -29,7 +29,13 @@ enum BlurBackend {
     Disabled,
 }
 
-type BlurKey = ((i32, i32, i32, i32, i32, i32), Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32, i32)>);
+type RoundedBlurRect = (i32, i32, i32, i32, i32);
+type BlurKey = (
+    (i32, i32, i32, i32, i32, i32),
+    Option<(i32, i32, i32, i32)>,
+    Option<RoundedBlurRect>,
+    Option<RoundedBlurRect>,
+);
 
 pub struct BlurController {
     backend: BlurBackend,
@@ -92,8 +98,9 @@ impl BlurController {
         !matches!(self.backend, BlurBackend::Disabled)
     }
 
-    /// Actualiza la región de desenfoque redondeada de la píldora y, si hay un menú visible,
-    /// también añade la tarjeta del menú contextual.
+    /// Actualiza la región de desenfoque redondeada de la píldora y, si hay menú,
+    /// popover de carpeta o vista previa de ventanas visible, también añade sus tarjetas.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_regions(
         &mut self,
         compositor: &CompositorState,
@@ -101,6 +108,7 @@ impl BlurController {
         corner_radius: f32,
         menu: Option<&MenuLayout>,
         stack_rect: Option<(f32, f32, f32, f32, f32)>,
+        preview_rect: Option<(f32, f32, f32, f32, f32)>,
         canvas_height: u32,
     ) {
         if matches!(self.backend, BlurBackend::External | BlurBackend::Disabled) {
@@ -124,16 +132,18 @@ impl BlurController {
             )
         });
 
-        let stack_rect_i = stack_rect.map(|(sx, sy, sw, sh, sr)| {
+        let to_rounded = |(rx, ry, rw, rh, rr): (f32, f32, f32, f32, f32)| {
             (
-                sx.round() as i32,
-                sy.round() as i32,
-                sw.round() as i32,
-                sh.round() as i32,
-                sr.round().max(0.0) as i32,
+                rx.round() as i32,
+                ry.round() as i32,
+                rw.round() as i32,
+                rh.round() as i32,
+                rr.round().max(0.0) as i32,
             )
-        });
-        let key: BlurKey = ((px, py, pw, ph, pr, ch), menu_rect, stack_rect_i);
+        };
+        let stack_rect_i = stack_rect.map(to_rounded);
+        let preview_rect_i = preview_rect.map(to_rounded);
+        let key: BlurKey = ((px, py, pw, ph, pr, ch), menu_rect, stack_rect_i, preview_rect_i);
         if self.last_key == Some(key) {
             return;
         }
@@ -149,6 +159,9 @@ impl BlurController {
         }
         if let Some((sx, sy, sw, sh, sr)) = stack_rect_i {
             added |= add_rounded_rect(&region, sx, sy, sw, sh, sr, ch);
+        }
+        if let Some((vx, vy, vw, vh, vr)) = preview_rect_i {
+            added |= add_rounded_rect(&region, vx, vy, vw, vh, vr, ch);
         }
 
         if !added {
