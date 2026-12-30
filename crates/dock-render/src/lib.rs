@@ -962,6 +962,7 @@ impl DockRenderer {
         layout: &FrameLayout,
         logical_corner_radius: f32,
         style: GlassStyle,
+        popover_style: GlassStyle,
         blur_active: bool,
     ) {
         let is_dark = style.is_dark;
@@ -1003,12 +1004,12 @@ impl DockRenderer {
 
         let dot_count = self.dot_pipeline.prepare(&self.queue, res, is_dark, s, &layout.dots);
         let divider_count = self.divider_pipeline.prepare(&self.queue, res, is_dark, s, &layout.dividers);
-        let tooltip_visible = self.tooltip_pipeline.prepare(&self.device, &self.queue, res, is_dark, s, layout.tooltip.as_ref(),
+        let tooltip_visible = self.tooltip_pipeline.prepare(&self.device, &self.queue, res, popover_style, s, layout.tooltip.as_ref(),
             self.tooltip_text_style,
             &mut self.font_system,
             &mut self.swash_cache,
     );
-        let menu_visible = self.menu_pipeline.prepare(&self.device, &self.queue, res, is_dark, blur_active, s, layout.menu.as_ref(),
+        let menu_visible = self.menu_pipeline.prepare(&self.device, &self.queue, res, popover_style, blur_active, s, layout.menu.as_ref(),
         &mut self.font_system,
             &mut self.swash_cache,
     );

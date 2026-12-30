@@ -6,6 +6,16 @@ use dock_core::stack::{FanLayout, FanStackData, GridLayout, ListLayout};
 use super::*;
 use super::paint::{draw_pill, draw_more_circle, draw_text_centered, truncate_single_line, draw_grid_panel, draw_list_folder_arrow, draw_back_arrow, is_thumbnail_item, stylize_thumbnail, draw_pill_shadow, draw_circle_shadow, alloc_pixmap};
 
+fn effective_stack_dark(is_dark: bool, custom_tint: Option<[u8; 3]>) -> bool {
+    match custom_tint {
+        Some([tr, tg, tb]) => {
+            let lum = 0.2126 * f32::from(tr) + 0.7152 * f32::from(tg) + 0.0722 * f32::from(tb);
+            lum < 140.0
+        }
+        None => is_dark,
+    }
+}
+
 impl FanStackPipeline {
     /// Hornea las texturas solo si cambió la carpeta, el tamaño de ícono o el tema.
     /// En animación y hover solo actualiza uniforms (0 CPU, 60+ fps).
@@ -35,7 +45,8 @@ impl FanStackPipeline {
 
         if self.baked_key.as_ref() != Some(&key) || self.baked_slots.len() != data.items.len() {
             self.baked_slots.clear();
-            let text_color = if is_dark {
+            let eff_dark = effective_stack_dark(is_dark, custom_tint);
+            let text_color = if eff_dark {
                 Color::rgba(242, 242, 248, 245)
             } else {
                 Color::rgba(28, 30, 38, 245)
@@ -59,7 +70,7 @@ impl FanStackPipeline {
                 let th = ph + fan_pad_u * 2;
                 let Some(mut pm) = alloc_pixmap(tw, th) else { return; };
                 draw_pill_shadow(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
-                draw_pill(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
+                draw_pill(&mut pm, fan_pad, fan_pad, pw as f32, ph as f32, eff_dark, custom_tint);
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
@@ -98,7 +109,7 @@ impl FanStackPipeline {
                 let th = ph + fan_pad_u * 2;
                 let Some(mut lpm) = alloc_pixmap(tw, th) else { return; };
                 draw_pill_shadow(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, scale);
-                draw_pill(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, is_dark);
+                draw_pill(&mut lpm, fan_pad, fan_pad, pw as f32, ph as f32, eff_dark, custom_tint);
                 draw_text_centered(
                     font_system,
                     &mut self.swash_cache,
@@ -217,12 +228,13 @@ impl FanStackPipeline {
 
         if self.baked_key.as_ref() != Some(&key) || self.baked_slots.len() != data.items.len() {
             self.baked_slots.clear();
-            let text_color = if is_dark {
+            let eff_dark = effective_stack_dark(is_dark, custom_tint);
+            let text_color = if eff_dark {
                 Color::rgba(242, 242, 248, 245)
             } else {
                 Color::rgba(28, 30, 38, 245)
             };
-            let title_color = if is_dark {
+            let title_color = if eff_dark {
                 Color::rgba(225, 228, 238, 235)
             } else {
                 Color::rgba(45, 48, 58, 235)
@@ -244,7 +256,7 @@ impl FanStackPipeline {
                 (layout.arrow_tip[1] - by + pad) * scale,
                 layout.position,
                 14.0 * scale,
-                is_dark,
+                eff_dark,
                 custom_tint,
                 alpha_u8,
             );
@@ -468,7 +480,8 @@ impl FanStackPipeline {
 
         if self.baked_key.as_ref() != Some(&key) || self.baked_slots.len() != data.items.len() {
             self.baked_slots.clear();
-            let text_color = if is_dark {
+            let eff_dark = effective_stack_dark(is_dark, custom_tint);
+            let text_color = if eff_dark {
                 Color::rgba(242, 242, 248, 245)
             } else {
                 Color::rgba(28, 30, 38, 245)
@@ -490,7 +503,7 @@ impl FanStackPipeline {
                 (layout.arrow_tip[1] - by + pad) * scale,
                 layout.position,
                 12.0 * scale,
-                is_dark,
+                eff_dark,
                 custom_tint,
                 alpha_u8,
             );
@@ -502,7 +515,7 @@ impl FanStackPipeline {
             sep_pb.line_to((pad + bw - 10.0) * scale, sep_y);
             if let Some(sep_path) = sep_pb.finish() {
                 let mut sep_paint = resvg::tiny_skia::Paint { anti_alias: true, ..Default::default() };
-                sep_paint.set_color(if is_dark {
+                sep_paint.set_color(if eff_dark {
                     resvg::tiny_skia::Color::from_rgba8(255, 255, 255, 34)
                 } else {
                     resvg::tiny_skia::Color::from_rgba8(0, 0, 0, 28)

@@ -7,13 +7,24 @@ use resvg::tiny_skia::{BlendMode, FillRule, FilterQuality, Paint, PathBuilder, P
 pub(super) const CURVED_ARROW_SVG: &[u8] = include_bytes!("../../assets/curved_arrow.svg");
 
 
-pub(super) fn draw_pill(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, is_dark: bool) {
+pub(super) fn draw_pill(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    is_dark: bool,
+    custom_tint: Option<[u8; 3]>,
+) {
     let r = (h * 0.5).min(w * 0.5);
     let Some(path) = rounded_rect_path(x, y, w, h, r) else {
         return;
     };
     let mut paint = Paint { anti_alias: true, ..Default::default() };
-    if is_dark {
+    if let Some([tr, tg, tb]) = custom_tint {
+        let alpha = if is_dark { 222 } else { 228 };
+        paint.set_color_rgba8(tr, tg, tb, alpha);
+    } else if is_dark {
         paint.set_color_rgba8(38, 40, 50, 210);
     } else {
         paint.set_color_rgba8(240, 242, 248, 220);

@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod menu;
 pub mod physics;
 pub mod preview;
+pub mod wallpaper;
 
 use std::fs;
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ impl DockPosition {
 #[serde(rename_all = "lowercase")]
 pub enum GlassTheme {
     Auto,
+    Wallpaper,
     Dark,
     Light,
     Custom,
@@ -412,6 +414,66 @@ impl ThemeTransition {
     }
 }
 
+/// Transición suave para el tinte de cristal (`[r, g, b, alpha]` en `0.0..=1.0`).
+/// Converge de forma exacta y detiene la animación en reposo (0 % CPU).
+#[derive(Debug, Clone, Copy)]
+pub struct GlassTintTransition {
+    pub current: [f32; 4],
+    pub target: [f32; 4],
+    pub speed: f32,
+}
+
+impl Default for GlassTintTransition {
+    fn default() -> Self {
+        Self {
+            current: [0.0; 4],
+            target: [0.0; 4],
+            speed: 8.0,
+        }
+    }
+}
+
+impl GlassTintTransition {
+    pub fn set_target(&mut self, mut next: [f32; 4]) {
+        // Al activar tinte desde cristal sin tinte (alpha == 0), igualar el RGB inicial
+        // al objetivo para fundir limpiamente sin pasar por negro.
+        if self.current[3] <= 0.002 && next[3] > 0.002 {
+            self.current[0] = next[0];
+            self.current[1] = next[1];
+            self.current[2] = next[2];
+        } else if next[3] <= 0.002 && self.current[3] > 0.002 {
+            // Al volver al cristal estándar, mantener el RGB actual mientras el alpha baja a 0.
+            next[0] = self.current[0];
+            next[1] = self.current[1];
+            next[2] = self.current[2];
+        }
+        self.target = next;
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.current
+            .iter()
+            .zip(self.target.iter())
+            .any(|(c, t)| (c - t).abs() > 0.002)
+    }
+
+    pub fn step(&mut self, dt_secs: f32) -> bool {
+        if !self.is_animating() {
+            self.current = self.target;
+            return false;
+        }
+        let factor = (1.0 - (-self.speed * dt_secs).exp()).clamp(0.0, 1.0);
+        for (c, t) in self.current.iter_mut().zip(self.target.iter()) {
+            *c += (*t - *c) * factor;
+        }
+        if !self.is_animating() {
+            self.current = self.target;
+            return false;
+        }
+        true
+    }
+}
+
 /// Unidad extraíble (USB / tarjeta SD / disco externo) actualmente montada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountedDrive {
@@ -660,5 +722,46 @@ current_desktop_only = true
         };
         nan_cfg.sanitize();
         assert_eq!(nan_cfg.window_preview_scale, preview::PREVIEW_SCALE_DEFAULT);
+    }
+
+    #[test]
+    fn glass_theme_wallpaper_roundtrip_and_legacy_compatibility() {
+        let cfg = DockConfig {
+            glass_theme: GlassTheme::Wallpaper,
+            ..Default::default()
+        };
+        let serialized = toml::to_string_pretty(&cfg).expect("serialización válida");
+        assert!(
+            serialized.contains("glass_theme = \"wallpaper\""),
+            "TOML esperado para GlassTheme::Wallpaper:\n{serialized}"
+        );
+        let (parsed, migrated) =
+            DockConfig::from_toml_str_with_status(&serialized).expect("parseo válido");
+        assert!(!migrated);
+        assert_eq!(parsed.glass_theme, GlassTheme::Wallpaper);
+
+        // Un config.toml existente sin glass_theme sigue resolviendo a Auto sin migración destructiva
+        let legacy_v1 = "config_version = 1\nicon_size = 48.0\n";
+        let (parsed_legacy, migrated_legacy) =
+            DockConfig::from_toml_str_with_status(legacy_v1).expect("parseo válido");
+        assert!(!migrated_legacy);
+        assert_eq!(parsed_legacy.glass_theme, GlassTheme::Auto);
+    }
+
+    #[test]
+    fn glass_tint_transition_converges_cleanly_to_rest() {
+        let mut tr = GlassTintTransition::default();
+        tr.set_target([0.2, 0.3, 0.5, 1.0]);
+        assert!(tr.is_animating());
+        // No debe cruzar por negro al iniciar desde alpha=0
+        assert!((tr.current[0] - 0.2).abs() < 1e-6);
+        assert!((tr.current[3] - 0.0).abs() < 1e-6);
+
+        let mut steps = 0;
+        while tr.step(0.016) && steps < 300 {
+            steps += 1;
+        }
+        assert!(!tr.is_animating());
+        assert_eq!(tr.current, [0.2, 0.3, 0.5, 1.0]);
     }
 }

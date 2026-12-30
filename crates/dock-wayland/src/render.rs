@@ -211,7 +211,9 @@ impl DockApp {
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
         self.last_tick = now;
 
-        let theme_anim = self.theme.step(dt);
+        let polarity_anim = self.theme.step(dt);
+        let tint_anim = self.tint_transition.step(dt);
+        let theme_anim = polarity_anim || tint_anim;
         let mut fan_anim = false;
         let mut fan_close_done = false;
         if let Some(ref mut fs) = self.fan_stack {
@@ -275,6 +277,39 @@ impl DockApp {
             );
         }
 
+        let effective_dark = match self.config.glass_theme {
+            dock_core::GlassTheme::Auto
+            | dock_core::GlassTheme::Wallpaper
+            | dock_core::GlassTheme::Custom => self.theme.current,
+            dock_core::GlassTheme::Dark => 1.0,
+            dock_core::GlassTheme::Light => 0.0,
+        };
+        let target_dark = match self.config.glass_theme {
+            dock_core::GlassTheme::Auto
+            | dock_core::GlassTheme::Wallpaper
+            | dock_core::GlassTheme::Custom => self.theme.target,
+            dock_core::GlassTheme::Dark => 1.0,
+            dock_core::GlassTheme::Light => 0.0,
+        };
+        let popover_glass_style = dock_render::GlassStyle {
+            is_dark: target_dark,
+            opacity: self.config.glass_opacity,
+            border_strength: self.config.border_intensity,
+            custom_tint: self.tint_transition.target,
+        };
+        let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let popover_tint_key = [
+            to_u8(popover_glass_style.custom_tint[0]),
+            to_u8(popover_glass_style.custom_tint[1]),
+            to_u8(popover_glass_style.custom_tint[2]),
+            to_u8(popover_glass_style.custom_tint[3]),
+        ];
+        let preview_style_key = (target_dark >= 0.5, popover_tint_key);
+        let preview_style_changed = self.last_preview_style_key != Some(preview_style_key);
+        if preview_style_changed {
+            self.last_preview_style_key = Some(preview_style_key);
+        }
+
         // Actualizar layout de vista previa antes de calcular regiones de blur y de entrada
         if let Some(ref mut wp) = self.window_preview {
             if !self.config.show_window_previews
@@ -305,7 +340,7 @@ impl DockApp {
                 );
                 if let Some(pl) = computed {
                     let prev_rect = wp.layout.as_ref().map(|prev| prev.box_rect);
-                    if prev_rect != Some(pl.box_rect) || theme_anim {
+                    if prev_rect != Some(pl.box_rect) || preview_style_changed {
                         wp.dirty = true;
                     }
                     wp.layout = Some(pl);
@@ -354,27 +389,27 @@ impl DockApp {
         }
 
         if let Some(renderer) = &mut self.renderer {
-            let effective_dark = match self.config.glass_theme {
-                dock_core::GlassTheme::Auto => self.theme.current,
-                dock_core::GlassTheme::Dark => 1.0,
-                dock_core::GlassTheme::Light => 0.0,
-                dock_core::GlassTheme::Custom => self.theme.current,
-            };
-            let custom_tint = match self.config.glass_theme {
-                dock_core::GlassTheme::Custom => [
-                    self.config.custom_tint[0] as f32 / 255.0,
-                    self.config.custom_tint[1] as f32 / 255.0,
-                    self.config.custom_tint[2] as f32 / 255.0,
-                    1.0,
-                ],
-                _ => [0.0, 0.0, 0.0, 0.0],
-            };
             let glass_style = dock_render::GlassStyle {
                 is_dark: effective_dark,
                 opacity: self.config.glass_opacity,
                 border_strength: self.config.border_intensity,
-                custom_tint,
+                custom_tint: self.tint_transition.current,
             };
+            let stack_tint_rgb = if popover_glass_style.custom_tint[3] > 0.05 {
+                Some([
+                    popover_tint_key[0],
+                    popover_tint_key[1],
+                    popover_tint_key[2],
+                ])
+            } else {
+                None
+            };
+            if self.last_stack_tint_key != stack_tint_rgb || preview_style_changed {
+                self.last_stack_tint_key = stack_tint_rgb;
+                if let Some(ref mut fs) = self.fan_stack {
+                    fs.dirty = true;
+                }
+            }
             if let Some(ref mut fs) = self.fan_stack {
                 let req_w = self.requested_width.max(1);
                 let req_h = self.requested_height.max(1);
@@ -414,19 +449,14 @@ impl DockApp {
                             fs.can_go_back(),
                         );
                         if fs.dirty {
-                            let tint_rgb = if matches!(self.config.glass_theme, dock_core::GlassTheme::Custom) {
-                                Some(self.config.custom_tint)
-                            } else {
-                                None
-                            };
                             renderer.set_list_stack(
                                 &fs.data,
                                 &list_layout,
                                 fs.hovered_slot,
                                 fs.hover_more,
                                 fs.hover_back,
-                                effective_dark >= 0.5,
-                                tint_rgb,
+                                target_dark >= 0.5,
+                                stack_tint_rgb,
                                 self.config.glass_opacity,
                                 fs.progress.clamp(0.0, 1.0),
                             );
@@ -448,19 +478,14 @@ impl DockApp {
                             fs.can_go_back(),
                         );
                         if fs.dirty {
-                            let tint_rgb = if matches!(self.config.glass_theme, dock_core::GlassTheme::Custom) {
-                                Some(self.config.custom_tint)
-                            } else {
-                                None
-                            };
                             renderer.set_grid_stack(
                                 &fs.data,
                                 &grid_layout,
                                 fs.hovered_slot,
                                 fs.hover_more,
                                 fs.hover_back,
-                                effective_dark >= 0.5,
-                                tint_rgb,
+                                target_dark >= 0.5,
+                                stack_tint_rgb,
                                 self.config.glass_opacity,
                                 fs.progress.clamp(0.0, 1.0),
                             );
@@ -481,18 +506,13 @@ impl DockApp {
                             self.config.language.resolve(),
                         );
                         if fs.dirty {
-                            let fan_tint = if self.config.glass_theme == dock_core::GlassTheme::Custom {
-                                Some(self.config.custom_tint)
-                            } else {
-                                None
-                            };
                             renderer.set_fan_stack(
                                 &fs.data,
                                 &fan_layout,
                                 fs.hovered_slot,
                                 fs.hover_more,
-                                effective_dark >= 0.5,
-                                fan_tint,
+                                target_dark >= 0.5,
+                                stack_tint_rgb,
                                 fs.progress.clamp(0.0, 1.0),
                             );
                             fs.dirty = false;
@@ -517,7 +537,7 @@ impl DockApp {
                             &wp.thumbnails,
                             wp.hovered_card,
                             wp.hovered_close,
-                            glass_style,
+                            popover_glass_style,
                         );
                         wp.dirty = false;
                     }
@@ -532,6 +552,7 @@ impl DockApp {
                 &layout,
                 self.config.corner_radius,
                 glass_style,
+                popover_glass_style,
                 self.blur.is_glass_active(),
             );
         }

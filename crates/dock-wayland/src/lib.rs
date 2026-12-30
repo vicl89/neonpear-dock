@@ -3,6 +3,8 @@ use smithay_client_toolkit::data_device_manager::{
     DataDeviceManagerState,
 };
 mod stack_thumbs;
+mod wallpaper_worker;
+pub use wallpaper_worker::sample_wallpaper_file_seed;
 mod blur;
 mod dnd;
 mod keyboard;
@@ -28,7 +30,7 @@ use dock_core::desktop::{
     DockSection,
 };
 use dock_core::physics::DockPhysics;
-use dock_core::{DockConfig, HideMode, ThemeTransition};
+use dock_core::{DockConfig, GlassTheme, GlassTintTransition, HideMode, ThemeTransition};
 use dock_render::DockRenderer;
 use smithay_client_toolkit::{
     compositor::{CompositorState},
@@ -212,6 +214,11 @@ pub enum SystemEvent {
     PinDesktopFiles(Vec<String>),
     SystemFontChanged,
     IconThemeChanged,
+    WallpaperSourceChanged,
+    WallpaperColorReady {
+        generation: u64,
+        seed_rgb: Option<[u8; 3]>,
+    },
     WindowThumbnailReady {
         window_id: u64,
         thumbnail: dock_core::preview::PreviewThumbnail,
@@ -422,6 +429,12 @@ struct DockApp {
     fractional_scale: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
     theme: ThemeTransition,
+    tint_transition: GlassTintTransition,
+    wallpaper_seed: Option<[u8; 3]>,
+    wallpaper_generation: u64,
+    current_activity_id: Option<String>,
+    last_stack_tint_key: Option<[u8; 3]>,
+    last_preview_style_key: Option<(bool, [u8; 4])>,
     hide_deadline: Option<Instant>,
     menu_leave_deadline: Option<Instant>,
     menu_pressed_item: Option<usize>,
@@ -435,6 +448,47 @@ struct DockApp {
 }
 
 impl DockApp {
+    fn target_is_dark(&self) -> bool {
+        self.theme.target >= 0.5
+    }
+
+    fn compute_target_tint(&self) -> [f32; 4] {
+        match self.config.glass_theme {
+            GlassTheme::Custom => [
+                f32::from(self.config.custom_tint[0]) / 255.0,
+                f32::from(self.config.custom_tint[1]) / 255.0,
+                f32::from(self.config.custom_tint[2]) / 255.0,
+                1.0,
+            ],
+            GlassTheme::Wallpaper => {
+                if let Some(seed) = self.wallpaper_seed {
+                    let [r, g, b] =
+                        dock_core::wallpaper::adapt_color_for_glass(seed, self.target_is_dark());
+                    [f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0, 1.0]
+                } else {
+                    [0.0, 0.0, 0.0, 0.0]
+                }
+            }
+            GlassTheme::Auto | GlassTheme::Dark | GlassTheme::Light => [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+
+    fn update_tint_target(&mut self) {
+        let next = self.compute_target_tint();
+        self.tint_transition.set_target(next);
+    }
+
+    fn refresh_wallpaper_color(&mut self) {
+        if self.config.glass_theme != GlassTheme::Wallpaper {
+            return;
+        }
+        self.wallpaper_generation = wallpaper_worker::request_wallpaper_color(
+            self.current_activity_id.clone(),
+            self.target_is_dark(),
+            self.event_tx.clone(),
+        );
+    }
+
     fn dispatch_stack_thumbnails(
         &self,
         data: &dock_core::stack::FanStackData,
@@ -942,6 +996,12 @@ pub fn run_wayland_loop(
         fractional_scale,
         viewport,
         theme: ThemeTransition::default(),
+        tint_transition: GlassTintTransition::default(),
+        wallpaper_seed: None,
+        wallpaper_generation: 0,
+        current_activity_id: None,
+        last_stack_tint_key: None,
+        last_preview_style_key: None,
         hide_deadline: initial_hide_deadline,
         menu_leave_deadline: None,
         menu_pressed_item: None,
@@ -956,6 +1016,14 @@ pub fn run_wayland_loop(
 
     let mut event_loop: EventLoop<DockApp> = EventLoop::try_new()?;
     let loop_handle = event_loop.handle();
+
+    if app.config.glass_theme == GlassTheme::Custom {
+        let initial_tint = app.compute_target_tint();
+        app.tint_transition.current = initial_tint;
+        app.tint_transition.target = initial_tint;
+    } else if app.config.glass_theme == GlassTheme::Wallpaper {
+        app.refresh_wallpaper_color();
+    }
 
     WaylandSource::new(conn, event_queue).insert(loop_handle.clone())?;
 
@@ -990,13 +1058,42 @@ pub fn run_wayland_loop(
                     SystemEvent::SetDark(is_dark) => {
                         tracing::info!(is_dark, "Cambio de esquema de color detectado");
                         state.theme.set_dark(is_dark);
+                        state.update_tint_target();
+                        if state.config.glass_theme == GlassTheme::Wallpaper {
+                            state.refresh_wallpaper_color();
+                        }
                         state.request_redraw();
                     }
                     SystemEvent::CurrentActivityChanged(activity_id) => {
+                        let activity_changed = state.current_activity_id != activity_id;
+                        state.current_activity_id = activity_id.clone();
+                        if activity_changed && state.config.glass_theme == GlassTheme::Wallpaper {
+                            state.refresh_wallpaper_color();
+                        }
                         if state.window_tracker.set_current_activity(activity_id) {
                             state.window_preview = None;
                             state.set_window_peek(None);
                             state.sync_dock_state();
+                        }
+                    }
+                    SystemEvent::WallpaperSourceChanged => {
+                        if state.config.glass_theme == GlassTheme::Wallpaper {
+                            state.refresh_wallpaper_color();
+                        }
+                    }
+                    SystemEvent::WallpaperColorReady {
+                        generation,
+                        seed_rgb,
+                    } => {
+                        if generation == state.wallpaper_generation
+                            && state.config.glass_theme == GlassTheme::Wallpaper
+                        {
+                            if state.wallpaper_seed != seed_rgb {
+                                tracing::info!(?seed_rgb, "Color adaptativo del fondo actualizado");
+                            }
+                            state.wallpaper_seed = seed_rgb;
+                            state.update_tint_target();
+                            state.request_redraw();
                         }
                     }
                     SystemEvent::TrashChanged(full) => {
@@ -1044,6 +1141,7 @@ pub fn run_wayland_loop(
                     SystemEvent::ConfigReloaded(new_config) => {
                         tracing::info!("config.toml recargado en caliente");
                         let monitor_changed = state.config.monitor != new_config.monitor;
+                        let was_wallpaper = state.config.glass_theme == GlassTheme::Wallpaper;
                         state.pinned_apps = state.catalog.resolve_pinned(&new_config.pinned_apps);
                         state
                             .window_tracker
@@ -1052,6 +1150,18 @@ pub fn run_wayland_loop(
                             .window_tracker
                             .set_filter_current_activity(new_config.current_activity_only);
                         state.config = new_config;
+                        if state.config.glass_theme == GlassTheme::Wallpaper {
+                            if !was_wallpaper {
+                                state.refresh_wallpaper_color();
+                            }
+                        } else if was_wallpaper {
+                            wallpaper_worker::cancel_pending();
+                            state.wallpaper_seed = None;
+                        }
+                        state.update_tint_target();
+                        if let Some(ref mut fs) = state.fan_stack {
+                            fs.dirty = true;
+                        }
                         if let Some(ref mut wp) = state.window_preview {
                             wp.dirty = true;
                         }

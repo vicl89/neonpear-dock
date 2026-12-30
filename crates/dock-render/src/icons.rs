@@ -98,6 +98,26 @@ fn decode_raster(path: &Path, target_px: u32) -> Option<DecodedIcon> {
     })
 }
 
+/// Carga una imagen de fondo de pantalla desde disco con límites de seguridad y la reduce
+/// inmediatamente a un máximo de `max_dim × max_dim` píxeles en RGBA8 sin retener el bitmap completo.
+pub fn load_wallpaper_sample_rgba(path: &Path, max_dim: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let target = max_dim.clamp(16, 128);
+    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+
+    let img = reader.decode().ok()?;
+    let sampled = img.resize(target, target, FilterType::Triangle).to_rgba8();
+    drop(img);
+
+    let w = sampled.width();
+    let h = sampled.height();
+    (w > 0 && h > 0).then(|| (sampled.into_raw(), w, h))
+}
+
 /// Genera un icono cuadrado redondeado genérico en memoria si falta el archivo.
 fn generate_fallback_icon(size: u32) -> DecodedIcon {
     let mut data = vec![0u8; (size * size * 4) as usize];

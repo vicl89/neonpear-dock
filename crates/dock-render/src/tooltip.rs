@@ -27,14 +27,40 @@ struct CachedTooltip {
     shadow_pad: f32,
 }
 
+type TooltipCacheKey = (String, DockPosition);
+
+fn tint_to_u8(custom_tint: [f32; 4]) -> [u8; 4] {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [
+        to_u8(custom_tint[0]),
+        to_u8(custom_tint[1]),
+        to_u8(custom_tint[2]),
+        to_u8(custom_tint[3]),
+    ]
+}
+
+fn effective_tooltip_dark(style: crate::GlassStyle) -> bool {
+    let tint_a = style.custom_tint[3].clamp(0.0, 1.0);
+    if tint_a > 0.5 {
+        let r = style.custom_tint[0].clamp(0.0, 1.0);
+        let g = style.custom_tint[1].clamp(0.0, 1.0);
+        let b = style.custom_tint[2].clamp(0.0, 1.0);
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.55
+    } else {
+        style.is_dark >= 0.5
+    }
+}
+
 pub struct TooltipPipeline {
     pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    cache: HashMap<(String, bool, DockPosition), CachedTooltip>,
+    cache: HashMap<TooltipCacheKey, CachedTooltip>,
     cached_scale_key: u32,
-    active_key: Option<(String, bool, DockPosition)>,
+    cached_dark: bool,
+    cached_tint_key: [u8; 4],
+    active_key: Option<TooltipCacheKey>,
 }
 
 impl TooltipPipeline {
@@ -138,6 +164,8 @@ impl TooltipPipeline {
             sampler,
             cache: HashMap::new(),
             cached_scale_key: 0,
+            cached_dark: false,
+            cached_tint_key: [0; 4],
             active_key: None,
         }
     }
@@ -152,7 +180,7 @@ impl TooltipPipeline {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         resolution: [f32; 2],
-        is_dark: f32,
+        style: crate::GlassStyle,
         scale_factor: f32,
         tooltip: Option<&TooltipSlot>,
         text_style: dock_core::TextStyleConfig,
@@ -171,96 +199,115 @@ impl TooltipPipeline {
 
         let s = scale_factor.max(1.0);
         let scale_key = (s * 100.0).round() as u32;
-        if self.cached_scale_key != scale_key {
+        let dark = effective_tooltip_dark(style);
+        let tint_key = tint_to_u8(style.custom_tint);
+        if self.cached_scale_key != scale_key
+            || self.cached_dark != dark
+            || self.cached_tint_key != tint_key
+        {
             self.cache.clear();
+            self.active_key = None;
             self.cached_scale_key = scale_key;
+            self.cached_dark = dark;
+            self.cached_tint_key = tint_key;
         }
 
-        let dark = is_dark >= 0.5;
-        let key = (slot.label.clone(), dark, slot.position);
+        let reuse_active = self
+            .active_key
+            .as_ref()
+            .is_some_and(|(lbl, pos)| lbl == &slot.label && *pos == slot.position)
+            && self
+                .active_key
+                .as_ref()
+                .is_some_and(|k| self.cache.contains_key(k));
 
-        if !self.cache.contains_key(&key) {
-            if self.cache.len() >= MAX_CACHED_TOOLTIPS {
-                self.cache.clear();
+        if !reuse_active {
+            let key = (slot.label.clone(), slot.position);
+            if !self.cache.contains_key(&key) {
+                if self.cache.len() >= MAX_CACHED_TOOLTIPS {
+                    self.cache.clear();
+                }
+
+                let raster = rasterize_tooltip(
+                    font_system,
+                    swash_cache,
+                    &slot.label,
+                    style,
+                    dark,
+                    slot.position,
+                    s,
+                    text_style,
+                );
+
+                let tex_size = wgpu::Extent3d {
+                    width: raster.width,
+                    height: raster.height,
+                    depth_or_array_layers: 1,
+                };
+
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("tooltip-texture"),
+                    size: tex_size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &raster.rgba_premul,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * raster.width),
+                        rows_per_image: Some(raster.height),
+                    },
+                    tex_size,
+                );
+
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("tooltip-bg"),
+                    layout: &self.bind_group_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.uniform_buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                });
+
+                self.cache.insert(
+                    key.clone(),
+                    CachedTooltip {
+                        _texture: texture,
+                        _view: view,
+                        bind_group,
+                        width_px: raster.width as f32,
+                        height_px: raster.height as f32,
+                        shadow_pad: raster.shadow_pad,
+                    },
+                );
             }
-
-            let raster = rasterize_tooltip(
-                font_system,
-                swash_cache,
-                &slot.label,
-                dark,
-                slot.position,
-                s,
-                text_style,
-            );
-
-            let tex_size = wgpu::Extent3d {
-                width: raster.width,
-                height: raster.height,
-                depth_or_array_layers: 1,
-            };
-
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("tooltip-texture"),
-                size: tex_size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-
-            queue.write_texture(
-                wgpu::ImageCopyTexture {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &raster.rgba_premul,
-                wgpu::ImageDataLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * raster.width),
-                    rows_per_image: Some(raster.height),
-                },
-                tex_size,
-            );
-
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("tooltip-bg"),
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.uniform_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-
-            self.cache.insert(
-                key.clone(),
-                CachedTooltip {
-                    _texture: texture,
-                    _view: view,
-                    bind_group,
-                    width_px: raster.width as f32,
-                    height_px: raster.height as f32,
-                    shadow_pad: raster.shadow_pad,
-                },
-            );
+            self.active_key = Some(key);
         }
 
-        let Some(cached) = self.cache.get(&key) else {
+        let Some(cached) = self.active_key.as_ref().and_then(|k| self.cache.get(k)) else {
             self.active_key = None;
             return false;
         };
@@ -294,8 +341,6 @@ impl TooltipPipeline {
             _pad: 0.0,
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
-
-        self.active_key = Some(key);
         true
     }
 
@@ -323,10 +368,12 @@ struct RasterizedTooltip {
     rgba_premul: Vec<u8>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rasterize_tooltip(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     label: &str,
+    style: crate::GlassStyle,
     dark: bool,
     position: DockPosition,
     scale: f32,
@@ -424,7 +471,7 @@ fn rasterize_tooltip(
         ),
     };
 
-    let (fill_col, border_col, text_color) = if dark {
+    let (base_fill, border_col, text_color) = if dark {
         (
             [0.118, 0.118, 0.180, 0.92], // Catppuccin-friendly dark glass
             [1.0, 1.0, 1.0, 0.16],
@@ -437,6 +484,13 @@ fn rasterize_tooltip(
             Color::rgba(28, 30, 42, 255),
         )
     };
+    let tint_a = style.custom_tint[3].clamp(0.0, 1.0) * 0.88;
+    let fill_col = [
+        base_fill[0] + (style.custom_tint[0].clamp(0.0, 1.0) - base_fill[0]) * tint_a,
+        base_fill[1] + (style.custom_tint[1].clamp(0.0, 1.0) - base_fill[1]) * tint_a,
+        base_fill[2] + (style.custom_tint[2].clamp(0.0, 1.0) - base_fill[2]) * tint_a,
+        base_fill[3],
+    ];
 
     let aa = (0.75 * scale).max(0.75);
     let shadow_shift = 1.5 * scale;

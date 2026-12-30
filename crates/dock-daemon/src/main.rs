@@ -62,7 +62,32 @@ async fn watch_plasma_color_scheme(tx: Sender<SystemEvent>) -> zbus::Result<()> 
     Ok(())
 }
 
+fn maybe_run_sample_wallpaper_cli() -> Option<i32> {
+    let mut args = std::env::args_os();
+    let _exe = args.next()?;
+    let flag = args.next()?;
+    if flag != "--sample-wallpaper" {
+        return None;
+    }
+    let Some(path_os) = args.next() else {
+        return Some(1);
+    };
+    if let Some([r, g, b]) = dock_wayland::sample_wallpaper_file_seed(std::path::Path::new(&path_os))
+    {
+        println!("{r},{g},{b}");
+        Some(0)
+    } else {
+        Some(1)
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Subproceso efímero para decodificar fondos de pantalla fuera del daemon principal
+    // y liberar el 100 % de las arenas de memoria al sistema operativo al salir.
+    if let Some(exit_code) = maybe_run_sample_wallpaper_cli() {
+        std::process::exit(exit_code);
+    }
+
     let _instance_lock = match acquire_single_instance_lock() {
         Some(lock) => lock,
         None => {

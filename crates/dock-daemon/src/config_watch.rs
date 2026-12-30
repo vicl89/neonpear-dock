@@ -32,8 +32,11 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
     let mut last_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_font_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_icon_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
+    let mut last_wallpaper_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
+    let mut last_accent_reload = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
     let mut last_kde_font = read_kde_font_line(&kdeglobals_path);
     let mut last_icon_theme = dock_core::desktop::detect_kde_icon_theme();
+    let mut last_kde_accent = dock_core::wallpaper::read_kdeglobals_fallback_color();
 
     let mut watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
         let Ok(event) = res else { return };
@@ -87,6 +90,24 @@ pub fn spawn_config_watcher(tx: Sender<SystemEvent>) -> Option<RecommendedWatche
                     let _ = tx.send(SystemEvent::IconThemeChanged);
                 }
             }
+            if last_accent_reload.elapsed() >= Duration::from_millis(200) {
+                let current_accent = dock_core::wallpaper::read_kdeglobals_fallback_color();
+                if current_accent != last_kde_accent {
+                    last_kde_accent = current_accent;
+                    last_accent_reload = Instant::now();
+                    let _ = tx.send(SystemEvent::WallpaperSourceChanged);
+                }
+            }
+        }
+
+        let touches_appletsrc = event.paths.iter().any(|p| {
+            p.file_name()
+                .is_some_and(|n| n == "plasma-org.kde.plasma.desktop-appletsrc")
+        });
+
+        if touches_appletsrc && last_wallpaper_reload.elapsed() >= Duration::from_millis(250) {
+            last_wallpaper_reload = Instant::now();
+            let _ = tx.send(SystemEvent::WallpaperSourceChanged);
         }
     }) {
         Ok(w) => w,

@@ -92,9 +92,32 @@ struct MenuCacheKey {
     box_height_px: u32,
     arrow_rel_x_px: i32,
     dark: bool,
+    tint_key: [u8; 4],
     position: DockPosition,
     glass_active: bool,
     scale_key: u32,
+}
+
+fn tint_to_u8(custom_tint: [f32; 4]) -> [u8; 4] {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [
+        to_u8(custom_tint[0]),
+        to_u8(custom_tint[1]),
+        to_u8(custom_tint[2]),
+        to_u8(custom_tint[3]),
+    ]
+}
+
+fn effective_menu_dark(style: crate::GlassStyle) -> bool {
+    let tint_a = style.custom_tint[3].clamp(0.0, 1.0);
+    if tint_a > 0.5 {
+        let r = style.custom_tint[0].clamp(0.0, 1.0);
+        let g = style.custom_tint[1].clamp(0.0, 1.0);
+        let b = style.custom_tint[2].clamp(0.0, 1.0);
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.55
+    } else {
+        style.is_dark >= 0.5
+    }
 }
 
 struct CachedMenu {
@@ -230,7 +253,7 @@ impl MenuPipeline {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         resolution: [f32; 2],
-        is_dark: f32,
+        style: crate::GlassStyle,
         glass_active: bool,
         scale_factor: f32,
         menu: Option<&MenuLayout>,
@@ -249,7 +272,8 @@ impl MenuPipeline {
         }
 
         let s = scale_factor.max(1.0);
-        let dark = is_dark >= 0.5;
+        let dark = effective_menu_dark(style);
+        let tint_key = tint_to_u8(style.custom_tint);
         let box_w_px = (layout.width * s).round().max(1.0) as u32;
         let box_h_px = (layout.box_height * s).round().max(1.0) as u32;
         let arrow_rel_x_px = if layout.position.is_vertical() {
@@ -268,6 +292,7 @@ impl MenuPipeline {
             box_height_px: box_h_px,
             arrow_rel_x_px,
             dark,
+            tint_key,
             position: layout.position,
             glass_active,
             scale_key: (s * 100.0).round() as u32,
@@ -283,6 +308,7 @@ impl MenuPipeline {
                 font_system,
                 swash_cache,
                 layout,
+                style,
                 dark,
                 glass_active,
                 s,
@@ -435,6 +461,7 @@ fn rasterize_menu(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     layout: &MenuLayout,
+    style: crate::GlassStyle,
     dark: bool,
     glass_active: bool,
     scale: f32,
@@ -525,7 +552,7 @@ fn rasterize_menu(
         }
     };
 
-    let (fill_col, border_col, sep_col, _hover_col, _hover_destructive_col) = if dark {
+    let (base_fill, border_col, sep_col, _hover_col, _hover_destructive_col) = if dark {
         let bg_alpha = if glass_active { 0.78 } else { 0.94 };
         (
             [0.094, 0.094, 0.145, bg_alpha], // Catppuccin Mocha Mantle (#181825)
@@ -544,6 +571,13 @@ fn rasterize_menu(
             [0.86, 0.20, 0.27, 0.13],
         )
     };
+    let tint_a = style.custom_tint[3].clamp(0.0, 1.0);
+    let fill_col = [
+        base_fill[0] + (style.custom_tint[0].clamp(0.0, 1.0) - base_fill[0]) * tint_a,
+        base_fill[1] + (style.custom_tint[1].clamp(0.0, 1.0) - base_fill[1]) * tint_a,
+        base_fill[2] + (style.custom_tint[2].clamp(0.0, 1.0) - base_fill[2]) * tint_a,
+        base_fill[3],
+    ];
 
     let aa = (0.75 * scale).max(0.75);
     let shadow_shift = 2.0 * scale;

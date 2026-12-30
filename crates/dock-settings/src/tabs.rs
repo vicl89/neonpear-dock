@@ -110,6 +110,7 @@ impl SettingsApp {
                     ui.label(t.glass_theme);
                     let theme_label = match self.config.glass_theme {
                         GlassTheme::Auto => t.theme_auto,
+                        GlassTheme::Wallpaper => t.theme_wallpaper,
                         GlassTheme::Dark => t.theme_dark,
                         GlassTheme::Light => t.theme_light,
                         GlassTheme::Custom => t.theme_custom,
@@ -119,6 +120,7 @@ impl SettingsApp {
                         .show_ui(ui, |ui| {
                             for (val, text) in [
                                 (GlassTheme::Auto, t.theme_auto),
+                                (GlassTheme::Wallpaper, t.theme_wallpaper),
                                 (GlassTheme::Dark, t.theme_dark),
                                 (GlassTheme::Light, t.theme_light),
                                 (GlassTheme::Custom, t.theme_custom),
